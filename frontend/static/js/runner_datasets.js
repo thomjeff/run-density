@@ -285,17 +285,29 @@
         tbody.innerHTML = '';
         hubDatasets.forEach(function (row) {
             const tr = document.createElement('tr');
+            tr.classList.add('runner-dataset-row');
             if (row.archived) tr.classList.add('is-archived');
+            tr.addEventListener('click', function (ev) {
+                if (ev.target.closest && ev.target.closest('.course-map-action-cell, a, button')) return;
+                openDetailModal(row);
+            });
             const events = (row.events || []).join(', ') || '—';
             const name = (row.label || row.dataset_id) + (row.archived ? ' (archived)' : '');
             tr.innerHTML =
-                '<td>' + escapeHtml(name) + '</td>' +
+                '<td><button type="button" class="runner-dataset-name">' + escapeHtml(name) + '</button></td>' +
                 '<td>' + escapeHtml(events) + '</td>' +
                 '<td>' + escapeHtml(lineageLabel(row, byId)) + '</td>' +
                 '<td>' + escapeHtml(participantsLabel(row)) + '</td>' +
                 '<td>' + escapeHtml(usedByLabel(row)) + '</td>' +
                 '<td>' + escapeHtml(formatSavedOn(row.created)) + '</td>' +
                 '<td class="course-map-action-cell"></td>';
+            const nameBtn = tr.querySelector('.runner-dataset-name');
+            if (nameBtn) {
+                nameBtn.addEventListener('click', function (ev) {
+                    ev.preventDefault();
+                    openDetailModal(row);
+                });
+            }
             const actions = tr.querySelector('.course-map-action-cell');
             const ta = window.TableActions;
             if (ta && actions) {
@@ -325,6 +337,80 @@
             }
             tbody.appendChild(tr);
         });
+    }
+
+    function openDetailModal(dataset) {
+        const modal = document.getElementById('runner-dataset-detail-modal');
+        const title = document.getElementById('runner-dataset-detail-title');
+        const description = document.getElementById('runner-dataset-detail-description');
+        const meta = document.getElementById('runner-dataset-detail-meta');
+        const filesBody = document.getElementById('runner-dataset-detail-files');
+        if (!modal || !dataset) return;
+        if (title) title.textContent = dataset.label || dataset.dataset_id;
+        if (description) {
+            const text = (dataset.description || '').trim();
+            description.textContent = text;
+            description.style.display = text ? 'block' : 'none';
+        }
+        const byId = {};
+        hubDatasets.forEach(function (row) { byId[row.dataset_id] = row; });
+        if (meta) {
+            meta.innerHTML = '';
+            [
+                ['Created', formatSavedOn(dataset.created)],
+                ['Source', lineageLabel(dataset, byId)],
+                ['Used by', usedByLabel(dataset)],
+            ].forEach(function (pair) {
+                const term = document.createElement('dt');
+                term.textContent = pair[0];
+                const value = document.createElement('dd');
+                value.textContent = pair[1];
+                meta.appendChild(term);
+                meta.appendChild(value);
+            });
+        }
+        if (filesBody) {
+            filesBody.innerHTML = '';
+            const events = dataset.events || [];
+            const summary = dataset.summary || {};
+            const fileMap = dataset.files || {};
+            events.forEach(function (event) {
+                const filename = fileMap[event] || (event + '_runners.csv');
+                const count = summary[event] && summary[event].participants;
+                const tr = document.createElement('tr');
+                const eventCell = document.createElement('td');
+                eventCell.textContent = eventLabel(event);
+                const countCell = document.createElement('td');
+                countCell.textContent = count == null ? '—' : String(count);
+                const fileCell = document.createElement('td');
+                const link = document.createElement('a');
+                link.href = '/api/org/runners/' + encodeURIComponent(dataset.dataset_id) +
+                    '/files/' + encodeURIComponent(filename);
+                link.textContent = filename;
+                link.setAttribute('download', filename);
+                fileCell.appendChild(link);
+                tr.appendChild(eventCell);
+                tr.appendChild(countCell);
+                tr.appendChild(fileCell);
+                filesBody.appendChild(tr);
+            });
+            if (!events.length) {
+                const tr = document.createElement('tr');
+                const td = document.createElement('td');
+                td.colSpan = 3;
+                td.textContent = 'No event files.';
+                tr.appendChild(td);
+                filesBody.appendChild(tr);
+            }
+        }
+        modal.classList.add('open');
+        const closeBtn = document.getElementById('runner-dataset-detail-close');
+        if (closeBtn) closeBtn.focus();
+    }
+
+    function closeDetailModal() {
+        const modal = document.getElementById('runner-dataset-detail-modal');
+        if (modal) modal.classList.remove('open');
     }
 
     let importFileSerial = 0;
@@ -1149,6 +1235,14 @@
 
     function bindHubListeners() {
         if (hubListenersBound) return;
+        const detailClose = document.getElementById('runner-dataset-detail-close');
+        if (detailClose) detailClose.addEventListener('click', closeDetailModal);
+        const detailModal = document.getElementById('runner-dataset-detail-modal');
+        if (detailModal) {
+            detailModal.addEventListener('click', function (e) {
+                if (e.target === detailModal) closeDetailModal();
+            });
+        }
         const importBtn = document.getElementById('runner-dataset-import-btn');
         if (importBtn) importBtn.addEventListener('click', openImportModal);
         const importCancel = document.getElementById('runner-dataset-import-cancel');

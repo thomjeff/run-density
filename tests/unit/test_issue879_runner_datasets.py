@@ -10,6 +10,7 @@ from app.core.config_package.runner_datasets import (
     combine_runner_datasets,
     create_runner_dataset,
     create_scenario_dataset,
+    dataset_runner_file,
     delete_runner_dataset,
     get_package_runner_assignment,
     list_compatible_runner_datasets,
@@ -462,3 +463,48 @@ def test_combine_datasets_copies_event_files(tmp_path, monkeypatch):
     )
     with pytest.raises(ValueError, match="Duplicate runner_id"):
         combine_runner_datasets("Ids", [tenk["dataset_id"], clash["dataset_id"]])
+
+
+def test_dataset_runner_file_serves_only_its_csv(tmp_path, monkeypatch):
+    _patch_roots(tmp_path, monkeypatch)
+    created = create_runner_dataset(
+        "Field",
+        [
+            ("10k_runners.csv", _csv("10k", ["a1"])),
+            ("half_runners.csv", _csv("half", ["b1"], distance=21.1)),
+        ],
+        description="race week",
+    )
+    path = dataset_runner_file(created["dataset_id"], "10k_runners.csv")
+    assert path.name == "10k_runners.csv"
+    assert b"a1" in path.read_bytes()
+    assert created["files"]["10k"] == "10k_runners.csv"
+    with pytest.raises(FileNotFoundError, match="not in this dataset"):
+        dataset_runner_file(created["dataset_id"], "full_runners.csv")
+    with pytest.raises(ValueError, match="Invalid runner filename"):
+        dataset_runner_file(created["dataset_id"], "../manifest.json")
+    with pytest.raises(ValueError, match="Invalid runner filename"):
+        dataset_runner_file(created["dataset_id"], "/tmp/10k_runners.csv")
+
+
+def test_api_downloads_dataset_csv(tmp_path, monkeypatch):
+    _patch_roots(tmp_path, monkeypatch)
+    created = create_runner_dataset(
+        "Field",
+        [("10k_runners.csv", _csv("10k", ["a1"]))],
+    )
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    client = TestClient(app)
+    url = f"/api/org/runners/{created['dataset_id']}/files/10k_runners.csv"
+    resp = client.get(url)
+    assert resp.status_code == 200
+    assert "text/csv" in resp.headers["content-type"]
+    assert "10k_runners.csv" in resp.headers["content-disposition"]
+    assert "a1" in resp.text
+    missing = client.get(
+        f"/api/org/runners/{created['dataset_id']}/files/half_runners.csv"
+    )
+    assert missing.status_code == 404

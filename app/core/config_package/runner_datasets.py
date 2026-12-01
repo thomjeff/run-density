@@ -74,6 +74,31 @@ def get_dataset_dir(dataset_id: str) -> Path:
     return get_org_runners_dir() / validate_dataset_id(dataset_id)
 
 
+def dataset_runner_file(dataset_id: str, filename: str) -> Path:
+    """Return one stored ``{event}_runners.csv`` that belongs to this dataset."""
+    raw = str(filename or "")
+    name = Path(raw).name
+    if not name or name != raw.strip():
+        raise ValueError("Invalid runner filename")
+    if not name.lower().endswith(RUNNERS_FILENAME_SUFFIX):
+        raise ValueError(
+            f"Runner file must be named {{event}}{RUNNERS_FILENAME_SUFFIX}"
+        )
+    dataset = load_runner_dataset(dataset_id)
+    event = name.lower()[: -len(RUNNERS_FILENAME_SUFFIX)]
+    events = {str(item).strip().lower() for item in (dataset.get("events") or [])}
+    expected = str((dataset.get("files") or {}).get(event) or "")
+    if event not in events or expected != name:
+        raise FileNotFoundError(f"Runner file not in this dataset: {name}")
+    root = get_dataset_dir(str(dataset["dataset_id"])).resolve()
+    path = (root / name).resolve()
+    if path.parent != root:
+        raise ValueError("Invalid runner filename")
+    if not path.is_file():
+        raise FileNotFoundError(f"Runner file not found: {name}")
+    return path
+
+
 def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 

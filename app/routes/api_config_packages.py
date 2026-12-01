@@ -20,7 +20,7 @@ from fastapi import (
     UploadFile,
     status,
 )
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
 from pydantic import BaseModel, Field
 
 from app.core.config_package import (
@@ -30,6 +30,7 @@ from app.core.config_package import (
     create_config_package,
     create_runner_dataset,
     create_scenario_dataset,
+    dataset_runner_file,
     delete_config_package,
     export_config_package_segments,
     get_package_runner_assignment,
@@ -1307,6 +1308,23 @@ async def api_get_org_runner_dataset(
         dataset = load_runner_dataset(dataset_id)
         dataset["used_by"] = packages_using_dataset(dataset_id)
         return JSONResponse(content={"ok": True, "dataset": dataset})
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+
+@router.get("/api/org/runners/{dataset_id}/files/{filename}")
+async def api_download_org_runner_file(
+    request: Request,
+    dataset_id: str,
+    filename: str,
+) -> FileResponse:
+    """Download one stored ``{event}_runners.csv`` from a dataset (Issue #977)."""
+    require_auth(request)
+    try:
+        path = dataset_runner_file(dataset_id, filename)
+        return FileResponse(path, filename=path.name, media_type="text/csv")
     except FileNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except ValueError as e:

@@ -278,6 +278,27 @@
                     </div>
                 </div>
 
+                <div id="runner-dataset-detail-modal" class="race-config-modal" role="dialog" aria-labelledby="runner-dataset-detail-title" aria-modal="true">
+                    <div class="modal-panel" style="max-width: 40rem;">
+                        <h3 id="runner-dataset-detail-title" style="margin: 0 0 0.5rem 0; color: #2c3e50;">Dataset</h3>
+                        <p id="runner-dataset-detail-description" class="card-help" style="display: none; margin: 0 0 1rem 0;"></p>
+                        <dl id="runner-dataset-detail-meta" class="runner-dataset-detail-meta"></dl>
+                        <table class="runner-dataset-detail-table">
+                            <thead>
+                                <tr>
+                                    <th>Event</th>
+                                    <th>Runners</th>
+                                    <th>File</th>
+                                </tr>
+                            </thead>
+                            <tbody id="runner-dataset-detail-files"></tbody>
+                        </table>
+                        <div style="display: flex; justify-content: flex-end; margin-top: 1rem;">
+                            <button type="button" id="runner-dataset-detail-close" class="course-btn">Close</button>
+                        </div>
+                    </div>
+                </div>
+
                 <div id="runner-dataset-edit-modal" class="race-config-modal" role="dialog" aria-labelledby="runner-dataset-edit-title" aria-modal="true">
                     <div class="modal-panel">
                         <h3 id="runner-dataset-edit-title" style="margin: 0 0 1rem 0; color: #2c3e50;">Edit dataset</h3>
@@ -518,7 +539,7 @@
 <script src="/static/js/map/segment_recipes.js?v=929"></script>
 <script src="/static/js/map/saved_courses.js?v=929"></script>
 <script src="/static/js/runners_baseline.js?v=756k"></script>
-<script src="/static/js/runner_datasets.js?v=975b"></script>
+<script src="/static/js/runner_datasets.js?v=977a"></script>
 <script src="/static/js/map/junctions_authoring.js?v=955"></script>
 <script src="/static/js/map/clearance_authoring.js?v=832"></script>
 <script src="/static/js/plan_run_analysis.js?v=906"></script>
