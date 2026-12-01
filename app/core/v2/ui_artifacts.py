@@ -16,7 +16,6 @@ import pandas as pd
 
 from app.core.v2.models import Day, Event
 from app.core.v2.performance import log_span
-from app.utils.constants import COURSE_EVENT_IDS
 from app.utils.run_id import get_runflow_root
 
 logger = logging.getLogger(__name__)
@@ -685,11 +684,9 @@ def _export_ui_artifacts_v2(  # noqa: C901
                                 events = []
                                 # Issue #548 Bug 1: Use lowercase column names to match CSV format
                                 row0 = seg_row.iloc[0]
-                                for event_id in COURSE_EVENT_IDS:
-                                    if row0.get(event_id) == "y" or (
-                                        event_id == "10k" and row0.get("10K") == "y"
-                                    ):
-                                        events.append(event_id)
+                                from app.core.event_discovery import active_events
+
+                                events.extend(active_events(row0))
 
                                 # Add events to feature properties
                                 props = feature.get("properties", {})

@@ -11,7 +11,6 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from app.core.course.export import enrich_segments_event_distances
-from app.utils.constants import COURSE_EVENT_IDS
 from app.utils.run_id import generate_run_id
 
 logger = logging.getLogger(__name__)
@@ -242,7 +241,9 @@ def save_course(data_dir: Path, course_id: str, course_data: Dict[str, Any]) -> 
     # Per-event from_km/to_km on each segment for UI and CSV (Enhancement #1)
     segments = data.get("segments") or []
     if segments:
-        enrich_segments_event_distances(segments, COURSE_EVENT_IDS)
+        from app.core.config_package.org_settings import catalog_event_ids
+
+        enrich_segments_event_distances(segments, catalog_event_ids())
     course_path = course_dir / "course.json"
     with open(course_path, "w") as f:
         json.dump(data, f, indent=2)

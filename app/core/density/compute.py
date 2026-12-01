@@ -49,11 +49,11 @@ def get_event_intervals(
     Returns:
         Tuple of (from_km, to_km) if event configuration exists, None otherwise
     """
-    from app.utils.constants import COURSE_EVENT_IDS
+    from app.core.config_package.org_settings import is_event_id
 
     event_lower = event.lower()
     if (
-        event_lower in COURSE_EVENT_IDS
+        is_event_id(event_lower)
         and density_cfg.get(f"{event_lower}_from_km") is not None
     ):
         return (
@@ -225,10 +225,10 @@ def load_density_cfg(path: str) -> Dict[str, dict]:
     cfg = {}
     for _, r in df.iterrows():
         # Phase 4 (Issue #498) / #701: discover active event flags dynamically
-        from app.core.event_discovery import active_events
-        from app.utils.constants import COURSE_EVENT_IDS
+        from app.core.event_discovery import active_events, event_names_on_record
 
-        events = tuple(active_events(r, COURSE_EVENT_IDS))
+        scan_ids = event_names_on_record(r)
+        events = tuple(active_events(r, scan_ids))
 
         # Standardized on "10k_from_km"/"10k_to_km" keys (Issue #508)
         # Handles both "10K_from_km" (v1) and "10k_from_km" (v2) CSV column formats
@@ -272,7 +272,7 @@ def load_density_cfg(path: str) -> Dict[str, dict]:
                     if r.get(f"{eid}_{end}_km") != ""
                     else None
                 )
-                for eid in COURSE_EVENT_IDS
+                for eid in scan_ids
                 if eid != "10k"
                 for end in ("from", "to")
             },
@@ -1910,7 +1910,7 @@ def analyze_density_segments(
             min_km, max_km = event_ranges[0][0], event_ranges[0][1]
             chosen_event = event_ranges[0][3]
             logger.debug(
-                f"Segment {seg_id}: Using {chosen_event} range {min_km:.2f}-{max_km:.2f} km (length: {max_km-min_km:.2f} km)"
+                f"Segment {seg_id}: Using {chosen_event} range {min_km:.2f}-{max_km:.2f} km (length: {max_km - min_km:.2f} km)"
             )
         else:
             min_km = 0.0

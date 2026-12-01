@@ -85,29 +85,93 @@
                     <div class="card-header">
                         <h3 class="card-title visually-hidden">Settings</h3>
                     </div>
-                    <p class="card-help" style="margin: 0 0 0.75rem 0;">
-                        Org catalog for Build and Plan. Resource <em>types</em> are defined here;
-                        location <em>counts</em> stay on Legs. Packages assemble courses and runners only.
+                    <p class="card-help org-settings-lead">
+                        Resource types and events are defined here. Location <em>counts</em> stay on Legs.
+                        Packages assemble courses and runners only.
                     </p>
-                    <div class="content-card" style="margin-bottom: 1rem;">
-                        <h4 class="card-title" style="margin: 0 0 0.5rem 0;">Resource types</h4>
-                        <p class="card-help" style="margin: 0 0 0.75rem 0;">Schedulable at locations on legs (e.g. FPF, YSSR, AWP, VOL).</p>
-                        <div id="org-settings-resources-list" class="race-config-modal-resources-list"></div>
-                        <div class="race-config-modal-resources-add" style="margin-top: 0.75rem;">
-                            <input type="text" id="org-settings-resource-code" placeholder="code" maxlength="16" aria-label="Resource code" />
-                            <input type="text" id="org-settings-resource-label" placeholder="Label" maxlength="64" aria-label="Resource label" />
-                            <button type="button" id="org-settings-resource-add" class="course-btn">Add</button>
-                        </div>
-                        <div style="margin-top: 1rem; display: flex; gap: 0.75rem; align-items: center;">
-                            <button type="button" id="org-settings-save" class="course-btn primary">Save</button>
-                            <span id="org-settings-status" class="card-help" style="margin: 0;"></span>
-                        </div>
+                    <div class="content-card">
+                        <h4 class="card-title">Resource types</h4>
+                        <p class="card-help org-settings-help">Schedulable at locations on legs.</p>
+                        <table class="org-settings-table" aria-label="Resource types">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Label</th>
+                                    <th scope="col">Code</th>
+                                    <th scope="col"><span class="visually-hidden">Actions</span></th>
+                                </tr>
+                            </thead>
+                            <tbody id="org-settings-resources-list"></tbody>
+                            <tfoot>
+                                <tr>
+                                    <td>
+                                        <label class="org-settings-field">
+                                            <span class="org-settings-cell-label">Label</span>
+                                            <input type="text" id="org-settings-resource-label" maxlength="64" aria-label="New resource label" />
+                                        </label>
+                                    </td>
+                                    <td>
+                                        <label class="org-settings-field">
+                                            <span class="org-settings-cell-label">Code</span>
+                                            <input type="text" id="org-settings-resource-code" maxlength="16" aria-label="New resource code" />
+                                        </label>
+                                    </td>
+                                    <td>
+                                        <button type="button" id="org-settings-resource-add" class="course-btn">Add</button>
+                                    </td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                        <p id="org-settings-resource-error" class="org-settings-error" hidden></p>
                     </div>
                     <div class="content-card">
-                        <h4 class="card-title" style="margin: 0 0 0.5rem 0;">Display timezone</h4>
-                        <label for="org-settings-timezone" class="visually-hidden">Display timezone</label>
-                        <select id="org-settings-timezone" class="config-package-input" style="max-width: 24rem;"></select>
-                        <p class="card-help" style="margin: 0.5rem 0 0 0;">IANA zone used for Build/Plan timestamps.</p>
+                        <h4 class="card-title">Events</h4>
+                        <p class="card-help org-settings-help">Packages choose from these events. The id is used in file names. The id and distance cannot be changed after you add the event.</p>
+                        <table class="org-settings-table" aria-label="Events">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Label</th>
+                                    <th scope="col">Id</th>
+                                    <th scope="col">Distance</th>
+                                    <th scope="col"><span class="visually-hidden">Actions</span></th>
+                                </tr>
+                            </thead>
+                            <tbody id="org-settings-events-list"></tbody>
+                            <tfoot>
+                                <tr>
+                                    <td>
+                                        <label class="org-settings-field">
+                                            <span class="org-settings-cell-label">Label</span>
+                                            <input type="text" id="org-settings-event-label" maxlength="64" aria-label="New event label" />
+                                        </label>
+                                    </td>
+                                    <td>
+                                        <label class="org-settings-field">
+                                            <span class="org-settings-cell-label">Id</span>
+                                            <input type="text" id="org-settings-event-id" maxlength="16" aria-label="New event id" />
+                                        </label>
+                                    </td>
+                                    <td>
+                                        <label class="org-settings-field">
+                                            <span class="org-settings-cell-label">Distance</span>
+                                            <select id="org-settings-event-distance" aria-label="New event distance"></select>
+                                        </label>
+                                    </td>
+                                    <td>
+                                        <button type="button" id="org-settings-event-add" class="course-btn">Add</button>
+                                    </td>
+                                </tr>
+                            </tfoot>
+                        </table>
+                        <p id="org-settings-event-error" class="org-settings-error" hidden></p>
+                    </div>
+                    <div class="content-card">
+                        <h4 class="card-title" id="org-settings-timezone-heading">Display timezone</h4>
+                        <select id="org-settings-timezone" class="org-settings-timezone" aria-labelledby="org-settings-timezone-heading"></select>
+                        <p class="card-help org-settings-help">Times in Build and Plan use this zone.</p>
+                    </div>
+                    <div class="org-settings-savebar">
+                        <p id="org-settings-status" class="card-help" role="status">No changes to save</p>
+                        <button type="button" id="org-settings-save" class="course-btn primary" disabled>Save settings</button>
                     </div>
                 </div>
 
@@ -449,5 +513,5 @@
 <script src="/static/js/map/junctions_authoring.js?v=955"></script>
 <script src="/static/js/map/clearance_authoring.js?v=832"></script>
 <script src="/static/js/plan_run_analysis.js?v=906"></script>
-<script src="/static/js/race_configuration.js?v=966c"></script>
+<script src="/static/js/race_configuration.js?v=973e"></script>
 {% endblock %}

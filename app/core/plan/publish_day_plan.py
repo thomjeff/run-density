@@ -17,6 +17,7 @@ from app.core.execute.published_plan import (
     SCHEMA_VERSION,
     PublishedPlanError,
     assert_date_matches_weekday,
+    is_document_event_id,
     loc_sheet_relpath,
     loc_sheet_token,
     parse_calendar_date,
@@ -26,7 +27,7 @@ from app.core.execute.published_plan import (
 from app.core.locations.report_json import locations_report_relpath
 from app.routes.api_segments import convert_geometry_to_wgs84
 from app.storage import create_runflow_storage
-from app.utils.constants import COURSE_EVENT_IDS, DISPLAY_TIMEZONE
+from app.utils.constants import DISPLAY_TIMEZONE
 from app.utils.run_id import get_run_directory
 
 
@@ -51,7 +52,7 @@ def _events_for_day(
         if str(event.get("day") or "").strip().lower() != day:
             continue
         race_id = str(event.get("name") or "").strip().lower()
-        if race_id not in COURSE_EVENT_IDS:
+        if not is_document_event_id(race_id):
             continue
         out.append(dict(event))
     return out

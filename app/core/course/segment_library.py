@@ -19,7 +19,6 @@ import yaml
 from app.core.course.export import build_segments_csv
 from app.core.course.flow_csv import build_flow_csv_from_segments
 from app.core.gpx.processor import parse_gpx_file
-from app.utils.constants import COURSE_EVENT_IDS
 
 GPX_NS = "http://www.topografix.com/GPX/1/1"
 EARTH_R = 6371000.0
@@ -394,7 +393,12 @@ def build_course_segments_from_library(
     per-event km windows. Leg metadata is shared; ``leg_occurrence`` marks the
     nth use of ``leg_id`` in the combined ordering.
     """
-    event_ids = list(event_ids or COURSE_EVENT_IDS)
+    if not event_ids:
+        from app.core.config_package.org_settings import catalog_event_ids
+
+        event_ids = catalog_event_ids()
+    else:
+        event_ids = list(event_ids)
     recipes = manifest.get("recipes") or {}
     event_km = _build_event_occurrence_km(recipes, legs_by_id, event_ids)
 
@@ -469,7 +473,12 @@ def export_library_to_course(
         manifest_path = manifest_path or (library_dir / "manifest.yaml")
         manifest = load_manifest(manifest_path)
     legs_by_id = load_leg_library(library_dir, manifest)
-    event_ids = list(event_ids or COURSE_EVENT_IDS)
+    if not event_ids:
+        from app.core.config_package.org_settings import catalog_event_ids
+
+        event_ids = catalog_event_ids()
+    else:
+        event_ids = list(event_ids)
 
     stitch_warnings: List[str] = []
     recipes = manifest.get("recipes") or {}

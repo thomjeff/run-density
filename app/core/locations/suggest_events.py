@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Tuple
 
-from app.utils.constants import COURSE_EVENT_IDS
+from app.core.config_package.org_settings import catalog_event_ids
 
 
 def _parse_seg_ids(seg_id: Any) -> List[str]:
@@ -31,7 +31,7 @@ def suggest_location_events(
     Returns:
         (flags dict, human-readable rationale)
     """
-    events = event_ids or list(COURSE_EVENT_IDS)
+    events = list(event_ids or catalog_event_ids())
     seg_ids = _parse_seg_ids(location.get("seg_id"))
     if not seg_ids:
         return (

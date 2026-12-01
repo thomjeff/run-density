@@ -25,7 +25,6 @@ from app.core.locations.schema import (
     normalize_resource_registry,
 )
 from app.io.loader import load_segments
-from app.utils.constants import COURSE_EVENT_IDS
 from app.utils.run_id import generate_run_id, get_runflow_root
 
 logger = logging.getLogger(__name__)
@@ -264,8 +263,10 @@ def _preserve_recipe_segment_kms(
     if not existing.get("segment_library_applied"):
         return
     data["segment_library_applied"] = True
+    from app.core.config_package.org_settings import catalog_event_ids
+
     km_keys = ["from_km", "to_km"]
-    for eid in COURSE_EVENT_IDS:
+    for eid in catalog_event_ids():
         eid_l = eid.lower()
         km_keys.extend([f"{eid_l}_from_km", f"{eid_l}_to_km"])
     by_seg_id = {
@@ -328,7 +329,9 @@ def save_config_course(
     segments = data.get("segments") or []
     # Recipe-built courses already have per-event km from library apply order.
     if segments and not data.get("segment_library_applied"):
-        enrich_segments_event_distances(segments, COURSE_EVENT_IDS)
+        from app.core.config_package.org_settings import catalog_event_ids
+
+        enrich_segments_event_distances(segments, catalog_event_ids())
 
     course_path = package_path / COURSE_WORKSPACE_NAME
     with open(course_path, "w", encoding="utf-8") as f:
@@ -520,9 +523,12 @@ def normalize_package_events(
     Existing packages may keep legacy events; new packages pass
     ``allow_legacy=False`` so only active events can be selected.
     """
-    from app.utils.constants import ACTIVE_EVENT_IDS, COURSE_EVENT_IDS
+    from app.core.config_package.org_settings import load_events
 
-    allowed = list(COURSE_EVENT_IDS if allow_legacy else ACTIVE_EVENT_IDS)
+    events = load_events()
+    all_ids = [event["id"] for event in events]
+    active_ids = [event["id"] for event in events if not event.get("legacy")]
+    allowed = list(all_ids if allow_legacy else active_ids)
     out: List[str] = []
     seen: set = set()
     for raw in event_ids or []:
@@ -530,7 +536,7 @@ def normalize_package_events(
         if not eid or eid in seen:
             continue
         if eid not in allowed:
-            if eid in COURSE_EVENT_IDS:
+            if eid in all_ids:
                 raise ValueError(
                     f"Event '{eid}' is legacy and can't be added to a new package"
                 )
@@ -538,6 +544,29 @@ def normalize_package_events(
         seen.add(eid)
         out.append(eid)
     return out
+
+
+def stored_package_event_ids(event_ids: Optional[Sequence[str]]) -> List[str]:
+    """Event ids already stored on a package, including ones removed from Settings."""
+    from app.core.config_package.org_settings import is_event_id
+
+    out: List[str] = []
+    seen: set = set()
+    for raw in event_ids or []:
+        eid = str(raw).strip().lower()
+        if not eid or eid in seen:
+            continue
+        if not is_event_id(eid):
+            raise ValueError(f"Invalid event id '{raw}'")
+        seen.add(eid)
+        out.append(eid)
+    return out
+
+
+def _write_event_catalog(manifest: Dict[str, Any], event_ids: Sequence[str]) -> None:
+    from app.core.config_package.org_settings import event_catalog_snapshot
+
+    manifest["event_catalog"] = event_catalog_snapshot(event_ids)
 
 
 def create_config_package(
@@ -596,11 +625,13 @@ def create_config_package(
         "description": clean_description,
         "event_day": clean_event_day,
         "package_events": clean_events,
+        "event_catalog": [],
         "created": now,
         "updated": now,
         "legacy": False,
         "resources": resource_registry,
     }
+    _write_event_catalog(manifest, clean_events)
     package_path.mkdir(parents=True, exist_ok=False)
     save_config_manifest(package_path, manifest)
 
@@ -689,6 +720,7 @@ def update_config_package_metadata(
     manifest["event_day"] = clean_event_day
     if clean_events is not None:
         manifest["package_events"] = clean_events
+        _write_event_catalog(manifest, clean_events)
     save_config_manifest(package_path, manifest)
 
     course_path = package_path / COURSE_WORKSPACE_NAME
@@ -865,7 +897,9 @@ def _validate_exported_segments_file(segments_path: Path) -> None:
     for col in ("width_m", "schema", "direction"):
         if col not in df.columns:
             raise ValueError(f"segments.csv missing required column: {col}")
-    for eid in COURSE_EVENT_IDS:
+    from app.core.config_package.org_settings import catalog_event_ids
+
+    for eid in catalog_event_ids():
         if eid not in df.columns:
             raise ValueError(f"segments.csv missing event column: {eid}")
         from_col = f"{eid}_from_km"
@@ -895,7 +929,9 @@ def export_config_package_segments(config_id: str) -> Dict[str, Any]:
         raise ValueError("Course has no segments; add segment pins before export")
 
     if not course.get("segment_library_applied"):
-        enrich_segments_event_distances(segments, COURSE_EVENT_IDS)
+        from app.core.config_package.org_settings import catalog_event_ids
+
+        enrich_segments_event_distances(segments, catalog_event_ids())
 
     from app.core.config_package.legs import (
         package_event_day,

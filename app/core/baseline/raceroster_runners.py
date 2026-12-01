@@ -13,7 +13,13 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple, Union
 
 import pandas as pd
 
-from app.utils.constants import ACTIVE_EVENT_IDS, EVENT_LONG_LABELS, RACE_EVENTS
+from app.core.config_package.org_settings import (
+    active_event_ids,
+)
+from app.core.config_package.org_settings import (
+    distance_km_for_event as catalog_distance_km_for_event,
+)
+from app.core.config_package.org_settings import event_label, load_events
 from app.utils.run_id import generate_unique_runner_ids
 
 # (Excel sheet name, event id, distance km, output filename) — legacy CLI defaults
@@ -27,7 +33,8 @@ DEFAULT_SHEET_EVENTS: Tuple[Tuple[str, str, float, str], ...] = (
 
 REQUIRED_RESULT_COLUMNS = ("Chip Time", "Gun Time", "No.")
 
-# Active-catalog distances in km for pace (Issue #957)
+# Kept for callers that still import the distance table by event id of the seed.
+# Pace for catalog events uses the event's course distance (see distance_km_for_event).
 EVENT_DISTANCE_KM: Dict[str, float] = {
     "5k": 5.0,
     "10k": 10.0,
@@ -64,59 +71,80 @@ def parse_time_to_seconds(value: Any) -> Optional[int]:
 def active_event_choices() -> List[Dict[str, Any]]:
     """Events offered in the Race Roster sheet mapper (no legacy Elite/Open)."""
     rows: List[Dict[str, Any]] = []
-    for event in RACE_EVENTS:
+    for event in load_events():
         if event.get("legacy"):
             continue
         eid = event["id"]
+        try:
+            distance = catalog_distance_km_for_event(eid)
+        except ValueError:
+            distance = None
         rows.append(
             {
                 "id": eid,
                 "label": event["label"],
-                "long_label": event["long_label"],
-                "distance_km": EVENT_DISTANCE_KM.get(eid),
+                "long_label": event.get("long_label") or event["label"],
+                "distance_km": distance,
             }
         )
     return rows
 
 
 def distance_km_for_event(event_id: str) -> float:
-    key = str(event_id or "").strip().lower()
-    if key not in EVENT_DISTANCE_KM:
-        raise ValueError(
-            f"Unknown or inactive event '{event_id}'; "
-            f"allowed: {', '.join(ACTIVE_EVENT_IDS)}"
-        )
-    return float(EVENT_DISTANCE_KM[key])
+    return catalog_distance_km_for_event(event_id)
 
 
 def suggest_event_for_sheet(sheet_name: str) -> Optional[str]:
     """
     Suggest an active event id from a Race Roster sheet title.
 
-    Legacy sheet names (5K Elite / 5K Open) map to ``5k``.
+    Longer labels win over the generic 5k/10k/half/full heuristics, so a sheet
+    named ``5K Walk`` maps to ``5k_walk`` rather than ``5k``. Legacy sheet
+    titles (5K Elite / 5K Open) still map to ``5k``.
     """
     text = str(sheet_name or "").strip().lower()
     if not text:
         return None
-    # Exact id / label / long label
-    for event in RACE_EVENTS:
-        eid = event["id"]
-        if event.get("legacy"):
-            continue
+    events = [event for event in load_events() if not event.get("legacy")]
+    exact: List[Dict[str, Any]] = []
+    for event in events:
         candidates = {
-            eid.lower(),
+            str(event["id"]).lower(),
             str(event.get("label") or "").lower(),
             str(event.get("long_label") or "").lower(),
         }
+        candidates.discard("")
         if text in candidates:
-            return eid
-    # Legacy sheet titles → active 5k
+            exact.append(event)
+    if exact:
+        exact.sort(
+            key=lambda event: len(
+                str(event.get("long_label") or event.get("label") or event["id"])
+            ),
+            reverse=True,
+        )
+        return str(exact[0]["id"])
+
+    contained: List[Tuple[int, str]] = []
+    for event in events:
+        for candidate in (
+            event.get("long_label"),
+            event.get("label"),
+            event.get("id"),
+        ):
+            needle = str(candidate or "").strip().lower()
+            if len(needle) >= 3 and needle in text:
+                contained.append((len(needle), str(event["id"])))
+    if contained:
+        contained.sort(reverse=True)
+        return contained[0][1]
+
+    # Legacy sheet titles and generic distance words.
     if "5k" in text or text in {"5 k", "5 kilometre", "5 kilometer"}:
         return "5k"
     if "half" in text:
         return "half"
     if "full" in text or "marathon" in text:
-        # Prefer full when both "marathon" and not half
         if "half" not in text:
             return "full"
     if "10k" in text or text in {"10 k", "10 kilometre", "10 kilometer"}:
@@ -210,9 +238,7 @@ def list_workbook_sheets(source: WorkbookSource) -> List[Dict[str, Any]]:
         {
             "sheet": name,
             "suggested_event": suggest_event_for_sheet(name),
-            "long_label": EVENT_LONG_LABELS.get(
-                suggest_event_for_sheet(name) or "", ""
-            ),
+            "long_label": event_label(suggest_event_for_sheet(name) or "", long=True),
         }
         for name in sheets
     ]
@@ -306,10 +332,11 @@ def convert_raceroster_workbook(
             }
         for sheet_name in present_mapped:
             event_id = str(sheet_event_map[sheet_name] or "").strip().lower()
-            if event_id not in ACTIVE_EVENT_IDS:
+            allowed_ids = active_event_ids()
+            if event_id not in allowed_ids:
                 raise ValueError(
                     f"Event '{event_id}' is not in the active catalog "
-                    f"({', '.join(ACTIVE_EVENT_IDS)})"
+                    f"({', '.join(allowed_ids)})"
                 )
             if event_id in frames:
                 raise ValueError(

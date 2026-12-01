@@ -98,10 +98,7 @@ from app.core.bin.hotspots import coarsen_plan, is_hotspot  # noqa: F401
 
 # Import storage service for persistent file storage
 # Issue #466 Step 2: Storage consolidated to app.storage
-from app.utils.constants import (
-    BIN_SCHEMA_VERSION,
-    COURSE_EVENT_IDS,
-)
+from app.utils.constants import BIN_SCHEMA_VERSION
 
 # LOS Thresholds for density classification (updated to match v2 rulebook)
 LOS_AREAL_THRESHOLDS = {
@@ -3069,7 +3066,9 @@ def _build_segment_ranges_per_event(
     for _, seg_row in segments_config.iterrows():
         seg_id = seg_row["seg_id"]
         ranges: Dict[str, Optional[Tuple[float, float]]] = {}
-        for eid in COURSE_EVENT_IDS:
+        from app.core.event_discovery import event_names_on_record
+
+        for eid in event_names_on_record(seg_row):
             if eid == "10k":
                 continue
             ranges[eid] = (

@@ -34,7 +34,6 @@ from app.utils.constants import (
     LEG_MAP_NO_SNAP_LOCATION_TYPES,
     LOCATION_TYPE_CHOICES,
     OFF_COURSE_LOCATION_TYPES,
-    RACE_EVENTS,
     SEGMENT_DIRECTION_CHOICES,
     SEGMENT_SCHEMA_CHOICES,
 )
@@ -42,8 +41,17 @@ from app.utils.constants import (
 # Setup logger
 logger = logging.getLogger(__name__)
 
+
 # Initialize templates
-templates = Jinja2Templates(directory="frontend/templates")
+def _catalog_template_context(request: Request) -> dict:
+    """Per-request event list so Settings changes show up without a restart."""
+    return {"runflow_events": _event_choices()}
+
+
+templates = Jinja2Templates(
+    directory="frontend/templates",
+    context_processors=[_catalog_template_context],
+)
 register_jinja_map_tiles(templates)
 
 # Create router
@@ -71,24 +79,23 @@ def get_stub_meta() -> dict:
 
 def _event_choices() -> list[dict]:
     """Event options for templates (all events; legacy ones flagged)."""
+    from app.core.config_package.org_settings import load_events
+
     return [
         {
-            "value": e["id"],
-            "label": e["label"],
-            "long_label": e["long_label"],
-            "distance": e["distance"],
-            "legacy": bool(e.get("legacy")),
+            "value": event["id"],
+            "label": event["label"],
+            "long_label": event.get("long_label") or event["label"],
+            "distance": event["distance"],
+            "legacy": bool(event.get("legacy")),
         }
-        for e in RACE_EVENTS
+        for event in load_events()
     ]
 
 
 def _distance_choices() -> list[dict]:
     """Course distance options for templates."""
     return [{"value": d["id"], "label": d["label"]} for d in COURSE_DISTANCES]
-
-
-templates.env.globals["runflow_events"] = _event_choices()
 
 
 @router.get("/", response_class=HTMLResponse)

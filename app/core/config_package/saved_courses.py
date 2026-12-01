@@ -54,12 +54,7 @@ from app.core.course.segment_library import (
     manifest_legs,
 )
 from app.core.locations.loc_types import is_off_course, normalize_type_and_placement
-from app.utils.constants import (
-    COURSE_DISTANCE_IDS,
-    COURSE_EVENT_IDS,
-    EVENT_DISTANCES,
-    event_label,
-)
+from app.utils.constants import COURSE_DISTANCE_IDS
 from app.utils.run_id import get_runflow_root
 
 logger = logging.getLogger(__name__)
@@ -438,8 +433,11 @@ def _build_snapshot_locations(
     distance: str,
 ) -> List[Dict[str, Any]]:
     """Build location rows from snapshotted leg placements for one event distance."""
+    from app.core.config_package.org_settings import catalog_event_ids
+
     distance = distance.strip().lower()
     event_ids = [distance]
+    flag_ids = catalog_event_ids()
     locations: List[Dict[str, Any]] = []
     used_ids: set[int] = set()
     used_loc_keys: set[str] = set()
@@ -482,7 +480,7 @@ def _build_snapshot_locations(
             if isinstance(loc.get("resources"), dict):
                 row["resources"] = loc["resources"]
             ensure_location_key(row, used_loc_keys)
-            for ev in COURSE_EVENT_IDS:
+            for ev in flag_ids:
                 row[ev] = event_flags.get(ev, "n") if ev == distance else "n"
             locations.append(row)
 
@@ -848,6 +846,12 @@ def set_package_course_assignments(
         for e in (manifest.get("package_events") or [])
         if str(e).strip()
     ]
+    from app.core.config_package.org_settings import (
+        event_distance,
+        event_label,
+        snapshot_event_distance,
+    )
+
     clean: Dict[str, str] = {}
     for event, course_id in (assigned_courses or {}).items():
         ev = str(event or "").strip().lower()
@@ -856,7 +860,9 @@ def set_package_course_assignments(
             continue
         if events and ev not in events:
             raise ValueError(f"Event {ev} is not in this package's events")
-        want = EVENT_DISTANCES.get(ev)
+        want = snapshot_event_distance(
+            manifest.get("event_catalog"), ev
+        ) or event_distance(ev)
         if not want:
             raise ValueError(f"Unknown event: {ev}")
         course = get_org_course(cid_course)

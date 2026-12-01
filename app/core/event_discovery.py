@@ -8,11 +8,14 @@ Config-facing code continues to use COURSE_EVENT_IDS as the product vocabulary.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 import pandas as pd
 
 from app.utils.constants import COURSE_EVENT_IDS, EVENT_LABELS
+
+_EVENT_ID_RE = re.compile(r"^[a-z0-9_]{1,16}$")
 
 # Stable GPX / length tie-break among product events (Saturday first, then Sunday).
 GPX_EVENT_PRIORITY: List[str] = ["5k", "elite", "open", "10k", "half", "full"]
@@ -22,11 +25,73 @@ def normalize_event_name(name: str) -> str:
     return str(name or "").strip().lower()
 
 
+def catalog_or_seed_event_ids() -> List[str]:
+    """Org catalog when Settings is available, otherwise the in-code seed."""
+    try:
+        from app.core.config_package.org_settings import catalog_event_ids
+
+        return catalog_event_ids()
+    except Exception:
+        return list(COURSE_EVENT_IDS)
+
+
+def _mapping_keys(row: Mapping[str, Any]) -> List[str]:
+    index = getattr(row, "index", None)
+    if index is not None:
+        try:
+            return [str(key) for key in index]
+        except TypeError:
+            pass
+    keys = getattr(row, "keys", None)
+    if callable(keys):
+        return [str(key) for key in keys()]
+    return []
+
+
+def event_names_on_record(
+    row: Mapping[str, Any],
+    event_names: Optional[Sequence[str]] = None,
+) -> List[str]:
+    """
+    Event ids to read from a segment or location row.
+
+    An explicit list is returned as-is. Otherwise the org catalog is used, plus
+    any ``{id}_from_km`` column on the row so a file keeps an event that
+    Settings no longer lists.
+    """
+    names = [
+        normalize_event_name(event)
+        for event in (event_names or catalog_or_seed_event_ids())
+        if event
+    ]
+    if event_names is not None:
+        return names
+    seen = set(names)
+    for key in _mapping_keys(row):
+        low = key.lower()
+        if not low.endswith("_from_km"):
+            continue
+        eid = low[: -len("_from_km")]
+        if not eid or eid in seen or not _EVENT_ID_RE.fullmatch(eid):
+            continue
+        names.append(eid)
+        seen.add(eid)
+    return names
+
+
 def event_display_label(event: str) -> str:
     """UI/GeoJSON label: 10k → 10K, full → Full."""
     e = normalize_event_name(event)
     if not e:
         return ""
+    try:
+        from app.core.config_package.org_settings import event_label
+
+        label = event_label(e)
+        if label and label != e.upper():
+            return label
+    except Exception:
+        pass
     if e in EVENT_LABELS:
         return EVENT_LABELS[e]
     return e.capitalize()
@@ -64,8 +129,8 @@ def active_events(
     row: Mapping[str, Any],
     event_names: Optional[Sequence[str]] = None,
 ) -> List[str]:
-    """Event ids from ``event_names`` (default COURSE_EVENT_IDS) with flag ``y``."""
-    names = [normalize_event_name(e) for e in (event_names or COURSE_EVENT_IDS) if e]
+    """Event ids from ``event_names`` (default org catalog) with flag ``y``."""
+    names = event_names_on_record(row, event_names)
     return [e for e in names if is_event_active(row, e)]
 
 
@@ -91,7 +156,7 @@ def build_segment_event_payload(
 
     Copies every listed event's flag and ``{event}_from_km`` / ``{event}_to_km``.
     """
-    names = [normalize_event_name(e) for e in (event_names or COURSE_EVENT_IDS) if e]
+    names = event_names_on_record(row, event_names)
     out: Dict[str, Any] = {}
     for event in names:
         flag = resolve_event_flag(row, event)

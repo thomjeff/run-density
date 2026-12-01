@@ -14,7 +14,6 @@ import pandas as pd
 
 from app.core.baseline.validation import validate_runner_csv_bytes
 from app.core.v2.validation import ValidationError, assert_unique_runner_ids
-from app.utils.constants import COURSE_EVENT_IDS
 
 RUNNERS_FILENAME_SUFFIX = "_runners.csv"
 
@@ -29,8 +28,10 @@ def event_id_from_runners_filename(filename: str) -> str:
         raise ValueError(
             f"Runner file must be named {{event}}{RUNNERS_FILENAME_SUFFIX} (got {name})"
         )
+    from app.core.config_package.org_settings import catalog_event_ids
+
     event = lower[: -len(RUNNERS_FILENAME_SUFFIX)]
-    allowed = {e.lower() for e in COURSE_EVENT_IDS}
+    allowed = set(catalog_event_ids())
     if event not in allowed:
         raise ValueError(
             f"Unknown event '{event}' in {name}; allowed: {', '.join(sorted(allowed))}"
@@ -91,9 +92,11 @@ def validate_runner_csv_set(
 
 
 def ordered_dataset_events(events: Sequence[str]) -> List[str]:
-    """Stable event order from COURSE_EVENT_IDS, then any extras."""
+    """Stable event order from the org catalog, then any extras."""
+    from app.core.config_package.org_settings import catalog_event_ids
+
     found = {str(e).strip().lower() for e in events if str(e).strip()}
-    ordered = [e for e in COURSE_EVENT_IDS if e in found]
+    ordered = [e for e in catalog_event_ids() if e in found]
     extras = sorted(found - set(ordered))
     return ordered + extras
 

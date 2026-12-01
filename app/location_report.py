@@ -715,10 +715,11 @@ def calculate_arrival_times_for_location(  # noqa: C901
 
     # Eligible events: product vocabulary ∩ (courses present or all COURSE_EVENT_IDS),
     # discovered dynamically from location flags (#701 / #531 elite+open).
-    from app.core.event_discovery import active_events
-    from app.utils.constants import COURSE_EVENT_IDS
+    from app.core.event_discovery import active_events, event_names_on_record
 
-    candidate_events = list(dict.fromkeys([*COURSE_EVENT_IDS, *courses.keys()]))
+    candidate_events = list(
+        dict.fromkeys([*event_names_on_record(location), *courses.keys()])
+    )
     eligible_events = active_events(location, candidate_events)
 
     if not eligible_events:

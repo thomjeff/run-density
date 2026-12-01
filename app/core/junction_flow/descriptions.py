@@ -9,20 +9,20 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
-from app.utils.constants import COURSE_EVENT_IDS, EVENT_LABELS
-
 
 def format_event_list(events: Sequence[str]) -> str:
     """Human event list: Full, Half, 10k → 'Full+Half' / '10K' / 'Full+Half+10K'."""
-    order = COURSE_EVENT_IDS
+    from app.core.config_package.org_settings import catalog_event_ids, event_label
+
+    order = catalog_event_ids()
     seen = []
     lower = {str(e).lower() for e in events if e}
     for key in order:
         if key in lower:
-            seen.append(EVENT_LABELS[key])
+            seen.append(event_label(key))
     for e in sorted(lower):
         if e not in order:
-            seen.append(e.title())
+            seen.append(event_label(e))
     if not seen:
         return "runners"
     return "+".join(seen)

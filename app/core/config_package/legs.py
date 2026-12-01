@@ -43,7 +43,6 @@ from app.core.course.segment_library import (
 )
 from app.core.locations.loc_types import is_off_course, normalize_type_and_placement
 from app.utils.constants import (
-    COURSE_EVENT_IDS,
     DEFAULT_FLOW_TYPE,
     FLOW_TYPE_VALUES,
     SEGMENT_DIRECTION_VALUES,
@@ -1228,11 +1227,13 @@ def merge_leg_locations_into_course(  # noqa: C901
     recipe_ids = recipe_leg_ids_from_package(cid)
     course = load_config_course(cid)
     segments = [s for s in (course.get("segments") or []) if isinstance(s, dict)]
+    from app.core.config_package.org_settings import catalog_event_ids
+
     try:
         package_events = list(package_recipe_event_ids(cid))
     except (FileNotFoundError, ValueError):
-        package_events = list(COURSE_EVENT_IDS)
-    event_ids = package_events or list(COURSE_EVENT_IDS)
+        package_events = catalog_event_ids()
+    event_ids = package_events or catalog_event_ids()
 
     existing_by_loc_key: Dict[str, Dict[str, Any]] = {}
     existing_by_leg_loc_key: Dict[str, Dict[str, Any]] = {}
@@ -1314,7 +1315,7 @@ def merge_leg_locations_into_course(  # noqa: C901
                 row["pass_key"] = row.get("location_key") or ""
             for ev, flag in event_flags.items():
                 row[ev] = flag
-            for ev in COURSE_EVENT_IDS:
+            for ev in catalog_event_ids():
                 row.setdefault(ev, "n")
 
             for field in preserve_fields:
