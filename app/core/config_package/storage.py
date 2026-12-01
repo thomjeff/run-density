@@ -849,34 +849,49 @@ def upload_runner_files_to_package(
     cross-file ``runner_id`` uniqueness against the resulting package set
     (Issue #852) before writing.
     """
-    from app.core.config_package.runner_files import validate_runner_csv_set
+    from app.core.config_package.runner_files import (
+        event_id_from_runners_filename,
+        ordered_dataset_events,
+        prepare_runner_csv_uploads,
+        validate_runner_csv_set,
+    )
 
     cid = validate_config_id(config_id)
     package_path = resolve_config_package_path(cid)
     incoming: List[tuple] = []
-    replacing = set()
     for name, data in uploads:
         safe = Path(str(name or "")).name
         if not safe:
             raise ValueError("Upload filename is required")
         incoming.append((safe, data))
-        replacing.add(safe)
 
     if not incoming:
         raise ValueError("No runner files uploaded")
 
-    combined: List[tuple] = list(incoming)
+    incoming_by_event, _, _, _notes = prepare_runner_csv_uploads(incoming)
+    combined: List[tuple] = []
     for existing in sorted(package_path.glob("*_runners.csv")):
-        if not existing.is_file() or existing.name in replacing:
+        if not existing.is_file():
+            continue
+        try:
+            event = event_id_from_runners_filename(existing.name)
+        except ValueError:
+            event = ""
+        if event in incoming_by_event:
             continue
         combined.append((existing.name, existing.read_bytes()))
+    combined.extend(
+        (f"{event}_runners.csv", incoming_by_event[event])
+        for event in incoming_by_event
+    )
     validate_runner_csv_set(combined)
 
     saved: List[str] = []
-    for safe, data in incoming:
-        dest = package_path / safe
-        dest.write_bytes(data)
-        saved.append(safe)
+    for event in ordered_dataset_events(incoming_by_event.keys()):
+        filename = f"{event}_runners.csv"
+        dest = package_path / filename
+        dest.write_bytes(incoming_by_event[event])
+        saved.append(filename)
 
     logger.info("Uploaded %s runner file(s) to %s", len(saved), cid)
     return saved

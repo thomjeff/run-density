@@ -42,7 +42,40 @@
         return used.map(function (u) { return u.label || u.config_id; }).join(', ');
     }
 
+    function eventLabel(eventId) {
+        const id = String(eventId || '').toLowerCase();
+        const lists = [window.EVENT_CHOICES_FROM_SERVER, window.RUNFLOW_EVENTS];
+        for (let i = 0; i < lists.length; i++) {
+            const raw = lists[i] || [];
+            for (let j = 0; j < raw.length; j++) {
+                const item = raw[j];
+                if (typeof item === 'string') {
+                    if (item.toLowerCase() === id) return item.toUpperCase();
+                    continue;
+                }
+                const value = String(item.value || item.id || '').toLowerCase();
+                if (value === id) return item.label || item.long_label || value;
+            }
+        }
+        return id ? id.toUpperCase() : '';
+    }
+
+    function joinEventLabels(eventIds) {
+        const labels = (eventIds || []).map(eventLabel).filter(Boolean);
+        if (labels.length <= 1) return labels[0] || '';
+        if (labels.length === 2) return labels[0] + ' and ' + labels[1];
+        return labels.slice(0, -1).join(', ') + ', and ' + labels[labels.length - 1];
+    }
+
     function lineageLabel(dataset, byId) {
+        const combined = dataset && dataset.lineage && dataset.lineage.combined_from;
+        if (combined && combined.length) {
+            const names = combined.map(function (id) {
+                const src = byId[id];
+                return src ? src.label : id;
+            });
+            return 'Combined from ' + names.join(', ');
+        }
         const sourceId = dataset && dataset.source_dataset_id;
         if (!sourceId) return 'Actuals';
         const src = byId[sourceId];
@@ -139,6 +172,7 @@
     }
 
     let packagePickerState = { compatible: [], assigned: null, required: [] };
+    let preferredDatasetId = '';
 
     function datasetFromPicker(datasetId) {
         if (!datasetId) return null;
@@ -293,6 +327,206 @@
         });
     }
 
+    let importFileSerial = 0;
+    let importFileRows = [];
+
+    function splitCsvLine(line) {
+        const out = [];
+        let cur = '';
+        let quoted = false;
+        for (let i = 0; i < line.length; i++) {
+            const ch = line[i];
+            if (quoted) {
+                if (ch === '"') {
+                    if (line[i + 1] === '"') {
+                        cur += '"';
+                        i += 1;
+                    } else {
+                        quoted = false;
+                    }
+                } else {
+                    cur += ch;
+                }
+            } else if (ch === '"') {
+                quoted = true;
+            } else if (ch === ',') {
+                out.push(cur);
+                cur = '';
+            } else {
+                cur += ch;
+            }
+        }
+        out.push(cur);
+        return out;
+    }
+
+    function parseCsvEvents(text) {
+        const lines = String(text || '').replace(/^\uFEFF/, '').split(/\r?\n/);
+        const headerLine = lines.find(function (line) { return line.trim(); });
+        if (!headerLine) return { error: 'File is empty.' };
+        const header = splitCsvLine(headerLine).map(function (cell) {
+            return cell.trim().toLowerCase();
+        });
+        const eventIdx = header.indexOf('event');
+        if (eventIdx < 0) return { error: 'Missing an event column.' };
+        const counts = {};
+        const order = [];
+        let blank = 0;
+        let started = false;
+        lines.forEach(function (line) {
+            if (!started) {
+                if (line === headerLine) started = true;
+                return;
+            }
+            if (!line.trim()) return;
+            const cells = splitCsvLine(line);
+            const allEmpty = cells.every(function (cell) { return !String(cell || '').trim(); });
+            if (allEmpty) {
+                blank += 1;
+                return;
+            }
+            const event = String(cells[eventIdx] || '').trim().toLowerCase();
+            if (!event) return;
+            if (!counts[event]) {
+                counts[event] = 0;
+                order.push(event);
+            }
+            counts[event] += 1;
+        });
+        return {
+            events: order.map(function (id) { return { id: id, count: counts[id] }; }),
+            blank: blank,
+        };
+    }
+
+    function describeRunnerFile(filename, text) {
+        const name = filename || 'runners.csv';
+        const lower = name.toLowerCase();
+        if (!lower.endsWith('_runners.csv')) {
+            return { error: 'Name the file {event}_runners.csv.' };
+        }
+        const named = lower.slice(0, -'_runners.csv'.length);
+        const namedKnown = catalogHasEvent(named);
+        const parsed = parseCsvEvents(text);
+        if (parsed.error) return parsed;
+        if (!parsed.events.length) return { error: name + ' has no runner rows.' };
+        const unknown = parsed.events.find(function (ev) {
+            return !catalogHasEvent(ev.id);
+        });
+        if (unknown) return { error: "Unknown event '" + unknown.id + "'." };
+        if (namedKnown && parsed.events.length === 1 && parsed.events[0].id !== named) {
+            return { error: 'Event column must be ' + eventLabel(named) + '.' };
+        }
+        let note = '';
+        if (parsed.events.length > 1) {
+            note = 'This file will be split into one file per event';
+        } else if (!namedKnown) {
+            note = 'Stored as ' + parsed.events[0].id + '_runners.csv';
+        }
+        return { events: parsed.events, blank: parsed.blank, note: note };
+    }
+
+    function catalogHasEvent(eventId) {
+        const id = String(eventId || '').toLowerCase();
+        const lists = [window.EVENT_CHOICES_FROM_SERVER, window.RUNFLOW_EVENTS];
+        return lists.some(function (list) {
+            return (list || []).some(function (item) {
+                const value = typeof item === 'string' ? item : (item.value || item.id || '');
+                return String(value).toLowerCase() === id;
+            });
+        });
+    }
+
+    function renderImportFiles() {
+        const list = document.getElementById('runner-dataset-import-file-list');
+        const summary = document.getElementById('runner-dataset-import-summary');
+        const save = document.getElementById('runner-dataset-import-save');
+        if (!list) return;
+        list.innerHTML = '';
+        const owners = {};
+        let blocked = false;
+        const included = [];
+        const pending = importFileRows.some(function (row) { return !row.inspection; });
+        importFileRows.forEach(function (row) {
+            const li = document.createElement('li');
+            const body = document.createElement('div');
+            const title = document.createElement('strong');
+            title.textContent = row.file.name;
+            body.appendChild(title);
+            const detail = document.createElement('div');
+            detail.className = 'card-help';
+            if (!row.inspection) {
+                detail.textContent = 'Reading…';
+            } else if (row.inspection.error) {
+                detail.textContent = row.inspection.error;
+                detail.style.color = '#c0392b';
+                blocked = true;
+            } else {
+                const bits = row.inspection.events.map(function (ev) {
+                    return eventLabel(ev.id) + ' · ' + ev.count;
+                });
+                if (row.inspection.blank) {
+                    const noun = row.inspection.blank === 1 ? 'row' : 'rows';
+                    bits.push(row.inspection.blank + ' blank ' + noun + ' will be skipped');
+                }
+                if (row.inspection.note) bits.push(row.inspection.note);
+                detail.textContent = bits.join('. ') + '.';
+                row.inspection.events.forEach(function (ev) {
+                    if (owners[ev.id]) {
+                        detail.textContent = eventLabel(ev.id) + ' is already in ' + owners[ev.id] + '.';
+                        detail.style.color = '#c0392b';
+                        blocked = true;
+                    } else {
+                        owners[ev.id] = row.file.name;
+                        included.push(ev.id);
+                    }
+                });
+            }
+            body.appendChild(detail);
+            const remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'course-btn';
+            remove.textContent = 'Remove';
+            remove.addEventListener('click', function () {
+                importFileRows = importFileRows.filter(function (item) { return item.id !== row.id; });
+                renderImportFiles();
+            });
+            li.appendChild(body);
+            li.appendChild(remove);
+            list.appendChild(li);
+        });
+        if (summary) {
+            if (!importFileRows.length) {
+                summary.textContent = 'Add one CSV per event. Both files belong in this import when the package has more than one event.';
+            } else if (blocked) {
+                summary.textContent = 'Fix the files above before importing.';
+            } else if (pending) {
+                summary.textContent = 'Reading files…';
+            } else {
+                summary.textContent = 'This dataset will include ' + joinEventLabels(included) + '.';
+            }
+        }
+        if (save) save.disabled = !importFileRows.length || blocked || pending;
+    }
+
+    function addImportFiles(fileList) {
+        Array.from(fileList || []).forEach(function (file) {
+            importFileRows = importFileRows.filter(function (row) {
+                return row.file.name !== file.name;
+            });
+            const row = { id: ++importFileSerial, file: file, inspection: null };
+            importFileRows.push(row);
+            file.text().then(function (text) {
+                row.inspection = describeRunnerFile(file.name, text);
+                renderImportFiles();
+            }).catch(function () {
+                row.inspection = { error: 'Could not read this file.' };
+                renderImportFiles();
+            });
+        });
+        renderImportFiles();
+    }
+
     function openImportModal() {
         const modal = document.getElementById('runner-dataset-import-modal');
         const label = document.getElementById('runner-dataset-import-label');
@@ -301,6 +535,8 @@
         if (label) label.value = '';
         if (desc) desc.value = '';
         if (files) files.value = '';
+        importFileRows = [];
+        renderImportFiles();
         setStatus(document.getElementById('runner-dataset-import-status'), '', false);
         if (modal) modal.classList.add('open');
         if (label) label.focus();
@@ -314,16 +550,15 @@
     async function submitImport() {
         const labelEl = document.getElementById('runner-dataset-import-label');
         const descEl = document.getElementById('runner-dataset-import-description');
-        const filesEl = document.getElementById('runner-dataset-import-files');
         const saveBtn = document.getElementById('runner-dataset-import-save');
         const label = labelEl && labelEl.value.trim();
-        const files = filesEl && filesEl.files ? Array.from(filesEl.files) : [];
+        const files = importFileRows.map(function (row) { return row.file; });
         if (!label) {
             setStatus(document.getElementById('runner-dataset-import-status'), 'Enter a name.', true);
             return;
         }
         if (!files.length) {
-            setStatus(document.getElementById('runner-dataset-import-status'), 'Select at least one CSV.', true);
+            setStatus(document.getElementById('runner-dataset-import-status'), 'Add at least one CSV.', true);
             return;
         }
         const fd = new FormData();
@@ -342,6 +577,16 @@
             });
             const data = await resp.json().catch(function () { return {}; });
             if (!resp.ok) throw new Error(apiError(data, 'Import failed'));
+            const dataset = data.dataset || {};
+            const notes = dataset.import_notes || [];
+            let message = 'Imported ' + (dataset.label || label);
+            if (dataset.events && dataset.events.length) {
+                message += ' (' + joinEventLabels(dataset.events) + ').';
+            } else {
+                message += '.';
+            }
+            if (notes.length) message += ' ' + notes.join(' ');
+            setStatus(document.getElementById('runner-dataset-hub-status'), message, false);
             closeImportModal();
             await loadHubDatasets();
         } catch (err) {
@@ -910,6 +1155,15 @@
         if (importCancel) importCancel.addEventListener('click', closeImportModal);
         const importSave = document.getElementById('runner-dataset-import-save');
         if (importSave) importSave.addEventListener('click', submitImport);
+        const importAdd = document.getElementById('runner-dataset-import-add');
+        const importFiles = document.getElementById('runner-dataset-import-files');
+        if (importAdd && importFiles) {
+            importAdd.addEventListener('click', function () { importFiles.click(); });
+            importFiles.addEventListener('change', function () {
+                addImportFiles(importFiles.files);
+                importFiles.value = '';
+            });
+        }
         const importModal = document.getElementById('runner-dataset-import-modal');
         if (importModal) {
             importModal.addEventListener('click', function (e) {
@@ -951,6 +1205,158 @@
         hubListenersBound = true;
     }
 
+    function datasetEventSet(dataset) {
+        const have = {};
+        ((dataset && dataset.events) || []).forEach(function (event) {
+            have[String(event || '').toLowerCase()] = true;
+        });
+        return have;
+    }
+
+    function eventsPresent(dataset, required) {
+        if (dataset.present_events) return dataset.present_events;
+        const have = datasetEventSet(dataset);
+        return (required || []).filter(function (event) { return !!have[event]; });
+    }
+
+    function eventsMissing(dataset, required) {
+        if (dataset.missing_events) return dataset.missing_events;
+        const have = datasetEventSet(dataset);
+        return (required || []).filter(function (event) { return !have[event]; });
+    }
+
+    function coversRequired(dataset, required) {
+        const have = datasetEventSet(dataset);
+        return required.length > 0 && required.every(function (event) { return !!have[event]; });
+    }
+
+    function defaultCombineSelection(partials, required) {
+        const seen = {};
+        const covered = {};
+        let overlap = false;
+        partials.forEach(function (row) {
+            eventsPresent(row, required).forEach(function (event) {
+                if (seen[event]) overlap = true;
+                seen[event] = true;
+                covered[event] = true;
+            });
+        });
+        const complete = required.every(function (event) { return !!covered[event]; });
+        const checked = {};
+        if (!overlap && complete) {
+            partials.forEach(function (row) { checked[row.dataset_id] = true; });
+        }
+        return checked;
+    }
+
+    function renderPartialCombine(host, options) {
+        if (!host) return;
+        const required = (options.required || []).map(function (event) {
+            return String(event || '').toLowerCase();
+        }).filter(Boolean);
+        let partials = options.partials;
+        if (!partials) {
+            partials = (options.datasets || []).filter(function (row) {
+                if (row.archived) return false;
+                if (coversRequired(row, required)) return false;
+                return eventsPresent(row, required).length > 0;
+            });
+        }
+        host.innerHTML = '';
+        if (!required.length || options.hasCompatible || !partials.length) {
+            host.hidden = true;
+            return;
+        }
+        host.hidden = false;
+        const lead = document.createElement('p');
+        lead.className = 'card-help';
+        if (partials.length < 2) {
+            const only = partials[0];
+            lead.textContent = 'No dataset includes ' + joinEventLabels(required) + '. ' +
+                (only.label || only.dataset_id) + ' has ' +
+                joinEventLabels(eventsPresent(only, required)) +
+                ' and is missing ' + joinEventLabels(eventsMissing(only, required)) +
+                '. Import the missing event file together with the files you already have, using Add CSV on Build → Runners.';
+            host.appendChild(lead);
+            return;
+        }
+        lead.textContent = 'No dataset includes ' + joinEventLabels(required) +
+            '. These datasets have some of those events. Combine the ones you need into one dataset.';
+        host.appendChild(lead);
+        const list = document.createElement('div');
+        list.className = 'runner-combine-list';
+        const checked = defaultCombineSelection(partials, required);
+        partials.forEach(function (row) {
+            const label = document.createElement('label');
+            const box = document.createElement('input');
+            box.type = 'checkbox';
+            box.value = row.dataset_id;
+            box.checked = !!checked[row.dataset_id];
+            const text = document.createElement('span');
+            text.textContent = (row.label || row.dataset_id) +
+                ' — has ' + joinEventLabels(eventsPresent(row, required)) +
+                '. Missing ' + joinEventLabels(eventsMissing(row, required)) + '.';
+            label.appendChild(box);
+            label.appendChild(text);
+            list.appendChild(label);
+        });
+        host.appendChild(list);
+        const nameLabel = document.createElement('label');
+        nameLabel.htmlFor = host.id + '-label';
+        nameLabel.textContent = 'Name for the combined dataset';
+        host.appendChild(nameLabel);
+        const name = document.createElement('input');
+        name.id = host.id + '-label';
+        name.type = 'text';
+        name.maxLength = 120;
+        name.value = partials.filter(function (row) {
+            return checked[row.dataset_id];
+        }).map(function (row) {
+            return row.label || row.dataset_id;
+        }).join(' + ').slice(0, 120);
+        host.appendChild(name);
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'course-btn primary';
+        button.textContent = 'Combine into one dataset';
+        host.appendChild(button);
+        const status = document.createElement('p');
+        host.appendChild(status);
+        function refreshEnabled() {
+            const count = list.querySelectorAll('input:checked').length;
+            button.disabled = count < 2 || !name.value.trim();
+        }
+        list.addEventListener('change', refreshEnabled);
+        name.addEventListener('input', refreshEnabled);
+        refreshEnabled();
+        button.addEventListener('click', async function () {
+            const ids = Array.from(list.querySelectorAll('input:checked')).map(function (box) {
+                return box.value;
+            });
+            if (ids.length < 2 || !name.value.trim()) return;
+            button.disabled = true;
+            setStatus(status, 'Combining…', false);
+            try {
+                const resp = await fetch('/api/org/runners/combine', {
+                    method: 'POST',
+                    credentials: 'same-origin',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        label: name.value.trim(),
+                        description: '',
+                        dataset_ids: ids,
+                    }),
+                });
+                const data = await resp.json().catch(function () { return {}; });
+                if (!resp.ok) throw new Error(apiError(data, 'Combine failed'));
+                if (options.onCreated) await options.onCreated(data.dataset || {});
+            } catch (err) {
+                setStatus(status, err.message || String(err), true);
+                refreshEnabled();
+            }
+        });
+    }
+
     function getConfigId() {
         const raw = new URLSearchParams(window.location.search).get('config_id');
         return raw ? raw.trim() : null;
@@ -987,7 +1393,7 @@
                 if (dataset && !dataset.missing) {
                     currentEl.textContent =
                         'Assigned: ' + (dataset.label || assignedId) +
-                        ' (' + ((dataset.events || []).join(', ') || 'files') + ').';
+                        ' (' + (joinEventLabels(dataset.events || []) || 'files') + ').';
                 } else if (assignedId) {
                     currentEl.textContent =
                         'Assigned dataset ' + assignedId + ' is missing from the library. Package-local CSVs are unchanged.';
@@ -998,7 +1404,7 @@
             }
             if (helpEl) {
                 helpEl.textContent = required.length
-                    ? 'This package requires: ' + required.join(', ') + '. Only datasets that include all of those events are listed.'
+                    ? 'This package uses one dataset that includes ' + joinEventLabels(required) + '.'
                     : 'This package has no events, so a dataset cannot be assigned.';
             }
             select.innerHTML = '';
@@ -1008,14 +1414,31 @@
                 ? 'Select a compatible dataset…'
                 : 'No compatible datasets';
             select.appendChild(placeholder);
+            const selectId = preferredDatasetId || assignedId;
+            preferredDatasetId = '';
             compatible.forEach(function (row) {
                 const opt = document.createElement('option');
                 opt.value = row.dataset_id;
-                opt.textContent = (row.label || row.dataset_id) + ' (' + ((row.events || []).join(', ') || '') + ')';
-                if (row.dataset_id === assignedId) opt.selected = true;
+                opt.textContent = (row.label || row.dataset_id) + ' (' + joinEventLabels(row.events || []) + ')';
+                if (row.dataset_id === selectId) opt.selected = true;
                 select.appendChild(opt);
             });
             if (assignBtn) assignBtn.disabled = !select.value;
+            renderPartialCombine(document.getElementById('package-runner-dataset-combine'), {
+                required: required,
+                partials: data.partial_datasets || [],
+                hasCompatible: compatible.length > 0,
+                onCreated: async function (created) {
+                    preferredDatasetId = created && created.dataset_id;
+                    await loadPackagePicker();
+                    setStatus(
+                        document.getElementById('package-runner-dataset-status'),
+                        'Created ' + ((created && created.label) || 'dataset') +
+                            '. Assign it to copy the files onto this package.',
+                        false
+                    );
+                },
+            });
             await showSelectedPackageDatasetStats();
         } catch (err) {
             select.innerHTML = '<option value="">' + escapeHtml(err.message || String(err)) + '</option>';
@@ -1088,5 +1511,6 @@
             bindPackageListeners();
             return loadPackagePicker();
         },
+        renderPartialCombine: renderPartialCombine,
     };
 })();

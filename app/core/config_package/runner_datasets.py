@@ -226,6 +226,81 @@ def list_compatible_runner_datasets(
     ]
 
 
+def list_partial_runner_datasets(
+    required_events: Sequence[str],
+) -> List[Dict[str, Any]]:
+    """Datasets that include some, but not all, of ``required_events``."""
+    need = [str(e).strip().lower() for e in required_events if str(e).strip()]
+    if not need:
+        return []
+    rows: List[Dict[str, Any]] = []
+    for row in list_runner_datasets():
+        if row.get("archived") or dataset_covers_events(row, need):
+            continue
+        have = {
+            str(e).strip().lower() for e in (row.get("events") or []) if str(e).strip()
+        }
+        present = [event for event in need if event in have]
+        if not present:
+            continue
+        partial = dict(row)
+        partial["present_events"] = present
+        partial["missing_events"] = [event for event in need if event not in have]
+        rows.append(partial)
+    return rows
+
+
+def combine_runner_datasets(
+    label: str,
+    dataset_ids: Sequence[str],
+    *,
+    description: str = "",
+) -> Dict[str, Any]:
+    """
+    Create a new dataset from the event files of two or more datasets.
+
+    Fails when the same event is in more than one source, or when a
+    ``runner_id`` appears in more than one event. Sources are not changed.
+    """
+    ids: List[str] = []
+    seen_ids = set()
+    for raw in dataset_ids:
+        dataset_id = validate_dataset_id(str(raw))
+        if dataset_id in seen_ids:
+            raise ValueError("Select each dataset once")
+        seen_ids.add(dataset_id)
+        ids.append(dataset_id)
+    if len(ids) < 2:
+        raise ValueError("Select at least two datasets to combine")
+
+    uploads: List[Tuple[str, bytes]] = []
+    seen_events: Dict[str, str] = {}
+    for dataset_id in ids:
+        dataset = load_runner_dataset(dataset_id)
+        source_name = str(dataset.get("label") or dataset_id)
+        source_dir = get_dataset_dir(dataset_id)
+        for event in dataset.get("events") or []:
+            event_id = str(event).strip().lower()
+            if event_id in seen_events:
+                raise ValueError(
+                    f"Event '{event_id}' is in more than one dataset "
+                    f"({seen_events[event_id]} and {source_name})"
+                )
+            seen_events[event_id] = source_name
+            filename = f"{event_id}{RUNNERS_FILENAME_SUFFIX}"
+            path = source_dir / filename
+            if not path.is_file():
+                raise FileNotFoundError(f"{source_name} is missing {filename}")
+            uploads.append((filename, path.read_bytes()))
+    created = create_runner_dataset(
+        label,
+        uploads,
+        description=description,
+        lineage={"combined_from": ids},
+    )
+    return created
+
+
 def package_required_runner_events(config_id: str) -> List[str]:
     manifest = load_config_manifest(config_id)
     return stored_package_event_ids(manifest.get("package_events"))
@@ -292,7 +367,7 @@ def create_runner_dataset(
         source_id = validate_dataset_id(source_dataset_id)
         load_runner_dataset(source_id)
 
-    by_event, frames, _file_names = validate_runner_csv_set(uploads)
+    by_event, frames, _file_names, notes = validate_runner_csv_set(uploads)
     events = ordered_dataset_events(by_event.keys())
     dataset_id = generate_run_id()
     created = _now_iso()
@@ -320,7 +395,10 @@ def create_runner_dataset(
         ",".join(events),
         source_id,
     )
-    return _public_dataset(manifest)
+    created = _public_dataset(manifest)
+    if notes:
+        created["import_notes"] = notes
+    return created
 
 
 def _new_participant_count(base_participants: int, chg_participants: float) -> int:
@@ -812,4 +890,5 @@ def get_package_runner_assignment(config_id: str) -> Dict[str, Any]:
         "runners_dataset_id": assigned_id,
         "dataset": dataset,
         "compatible_datasets": compatible,
+        "partial_datasets": list_partial_runner_datasets(required),
     }
