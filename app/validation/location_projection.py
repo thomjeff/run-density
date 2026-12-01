@@ -22,7 +22,6 @@ from app.core.gpx.processor import generate_segment_coordinates, load_all_course
 from app.io.loader import load_locations, load_segments
 from app.location_report import project_point_to_course
 from app.utils.constants import (
-    COURSE_EVENT_IDS,
     LOCATION_SEGMENT_CLAMP_M,
     LOCATION_SNAP_THRESHOLD_M,
     METERS_PER_KM,
@@ -99,7 +98,9 @@ def validate_location_projections(  # noqa: C901
 
         # Check each event this location applies to
         events = []
-        for event_col in COURSE_EVENT_IDS:
+        from app.core.event_discovery import event_names_on_record
+
+        for event_col in event_names_on_record(location):
             if location.get(event_col, "").lower() in ["y", "yes", "true", "1"]:
                 events.append(event_col)
 
@@ -252,7 +253,7 @@ def validate_location_projections(  # noqa: C901
     if projection_failures:
         logger.warning(
             f"Found {len(projection_failures)} projection failures out of {total_checked} checks "
-            f"({summary['failure_rate']*100:.1f}% failure rate)"
+            f"({summary['failure_rate'] * 100:.1f}% failure rate)"
         )
     else:
         logger.info(f"All {total_checked} location projections validated successfully")

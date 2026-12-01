@@ -118,6 +118,58 @@ def test_org_settings_api(org_root):
     assert bad.status_code == 400
 
 
+def test_org_settings_events_round_trip(org_root):
+    client = TestClient(app)
+    current = client.get("/api/org/settings")
+    assert current.status_code == 200, current.text
+    events = list(current.json()["settings"]["events"])
+    events.append(
+        {
+            "id": "5k_walk",
+            "label": "5K Walk",
+            "long_label": "5K Walk",
+            "distance": "5k",
+        }
+    )
+    patched = client.patch(
+        "/api/org/settings",
+        json={
+            "events": events,
+            "resources": current.json()["settings"]["resources"],
+        },
+    )
+    assert patched.status_code == 200, patched.text
+    saved = patched.json()["settings"]["events"]
+    walk = next(event for event in saved if event["id"] == "5k_walk")
+    assert walk["label"] == "5K Walk"
+    assert walk["distance"] == "5k"
+    assert walk["legacy"] is False
+    assert (org_root / "org" / "settings.json").is_file()
+
+    duplicate = client.patch("/api/org/settings", json={"events": events + events[-1:]})
+    assert duplicate.status_code == 400
+
+    bad_id = client.patch(
+        "/api/org/settings",
+        json={
+            "events": [
+                {"id": "5K Walk", "label": "5K Walk", "distance": "5k"},
+            ]
+        },
+    )
+    assert bad_id.status_code == 400
+
+    bad_distance = client.patch(
+        "/api/org/settings",
+        json={
+            "events": [
+                {"id": "5k_walk", "label": "5K Walk", "distance": "walk"},
+            ]
+        },
+    )
+    assert bad_distance.status_code == 400
+
+
 def test_incident_catalog_filters_by_day_plan_resources():
     full = catalog()
     full_reporter_ids = {item["id"] for item in full["reporter_agencies"]}

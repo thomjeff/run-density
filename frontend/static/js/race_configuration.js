@@ -76,7 +76,19 @@
     }
 
     const RESOURCE_CODE_MAX_LEN = 16;
+    const EVENT_ID_MAX_LEN = 16;
     let orgSettingsResourcesDraft = [];
+    let orgSettingsEventsDraft = [];
+    let orgSettingsDistanceChoices = [
+        { value: '5k', label: '5K' },
+        { value: '10k', label: '10K' },
+        { value: 'half', label: 'Half' },
+        { value: 'full', label: 'Full' },
+    ];
+    let orgSettingsEventIdTouched = false;
+    let orgSettingsReady = false;
+    let orgSettingsHasSaved = false;
+    let orgSettingsCleanSnapshot = '';
     let newPackageDatasets = [];
     let newPackageDatasetsLoaded = false;
 
@@ -97,32 +109,114 @@
         });
     }
 
+    function showOrgFieldError(id, message) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (message) {
+            el.textContent = message;
+            el.hidden = false;
+        } else {
+            el.textContent = '';
+            el.hidden = true;
+        }
+    }
+
+    function orgSettingsSnapshot() {
+        const tz = document.getElementById('org-settings-timezone');
+        return JSON.stringify({
+            resources: orgSettingsResourcesDraft.map(function (resource) {
+                return {
+                    code: resource.code,
+                    label: String(resource.label || '').trim(),
+                };
+            }),
+            events: eventsPayload(),
+            display_timezone: tz ? tz.value : '',
+        });
+    }
+
+    function refreshOrgSettingsDirty() {
+        const status = document.getElementById('org-settings-status');
+        const saveBtn = document.getElementById('org-settings-save');
+        if (!orgSettingsReady) return;
+        if (status && status.dataset.kind === 'saving') return;
+        const dirty = orgSettingsSnapshot() !== orgSettingsCleanSnapshot;
+        if (saveBtn) saveBtn.disabled = !dirty;
+        if (!status) return;
+        if (dirty) {
+            status.dataset.kind = 'dirty';
+            status.textContent = 'Unsaved changes';
+        } else if (orgSettingsHasSaved) {
+            status.dataset.kind = 'saved';
+            status.textContent = 'Saved.';
+        } else {
+            status.dataset.kind = 'idle';
+            status.textContent = 'No changes to save';
+        }
+    }
+
+    function markOrgSettingsClean() {
+        orgSettingsCleanSnapshot = orgSettingsSnapshot();
+        orgSettingsReady = true;
+        refreshOrgSettingsDirty();
+    }
+
+    function orgSettingsField(labelText, control) {
+        const wrap = document.createElement('div');
+        wrap.className = 'org-settings-field';
+        const caption = document.createElement('span');
+        caption.className = 'org-settings-cell-label';
+        caption.textContent = labelText;
+        wrap.appendChild(caption);
+        wrap.appendChild(control);
+        return wrap;
+    }
+
     function renderOrgSettingsResourcesList() {
         const listEl = document.getElementById('org-settings-resources-list');
         if (!listEl) return;
         listEl.innerHTML = '';
         orgSettingsResourcesDraft.forEach(function (res, i) {
-            const chip = document.createElement('span');
-            chip.className = 'race-config-modal-resource-chip';
-            chip.appendChild(
-                document.createTextNode(
-                    (res.label || res.code.toUpperCase()) + ' (' + res.code + ')'
-                )
-            );
+            const tr = document.createElement('tr');
+            const labelInput = document.createElement('input');
+            labelInput.type = 'text';
+            labelInput.value = res.label || '';
+            labelInput.maxLength = 64;
+            labelInput.setAttribute('aria-label', 'Label for ' + res.code);
+            labelInput.addEventListener('input', function () {
+                orgSettingsResourcesDraft[i].label = labelInput.value;
+                showOrgFieldError('org-settings-resource-error', '');
+                refreshOrgSettingsDirty();
+            });
+
+            const code = document.createElement('span');
+            code.className = 'org-settings-id';
+            code.textContent = res.code;
+
             const rm = document.createElement('button');
             rm.type = 'button';
-            rm.setAttribute('aria-label', 'Remove ' + res.code);
-            rm.textContent = '×';
+            rm.className = 'course-btn';
+            rm.textContent = 'Remove';
             rm.addEventListener('click', function () {
                 if (orgSettingsResourcesDraft.length <= 1) {
-                    alert('At least one resource is required.');
+                    showOrgFieldError(
+                        'org-settings-resource-error',
+                        'At least one resource type is required.'
+                    );
                     return;
                 }
+                showOrgFieldError('org-settings-resource-error', '');
                 orgSettingsResourcesDraft.splice(i, 1);
                 renderOrgSettingsResourcesList();
+                refreshOrgSettingsDirty();
             });
-            chip.appendChild(rm);
-            listEl.appendChild(chip);
+
+            [orgSettingsField('Label', labelInput), orgSettingsField('Code', code), rm].forEach(function (node) {
+                const td = document.createElement('td');
+                td.appendChild(node);
+                tr.appendChild(td);
+            });
+            listEl.appendChild(tr);
         });
     }
 
@@ -133,10 +227,9 @@
         const label =
             (labelInput && labelInput.value.trim()) || (code ? code.toUpperCase() : '');
         if (!code || !/^[a-z]/.test(code)) {
-            alert(
-                'Enter a resource code (lowercase letters, optional digits/underscore, max ' +
-                    RESOURCE_CODE_MAX_LEN +
-                    ').'
+            showOrgFieldError(
+                'org-settings-resource-error',
+                'Enter a resource code starting with a letter.'
             );
             return;
         }
@@ -145,13 +238,193 @@
                 return r.code === code;
             })
         ) {
-            alert('Resource code already exists.');
+            showOrgFieldError('org-settings-resource-error', 'Resource code already exists.');
             return;
         }
+        showOrgFieldError('org-settings-resource-error', '');
         orgSettingsResourcesDraft.push({ code: code, label: label });
         if (codeInput) codeInput.value = '';
         if (labelInput) labelInput.value = '';
         renderOrgSettingsResourcesList();
+        refreshOrgSettingsDirty();
+    }
+
+    function slugEventId(label) {
+        let s = String(label || '')
+            .trim()
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '');
+        if (s.length > EVENT_ID_MAX_LEN) {
+            s = s.slice(0, EVENT_ID_MAX_LEN).replace(/_+$/g, '');
+        }
+        return s;
+    }
+
+    function fillEventDistanceSelect(selectEl, selected) {
+        if (!selectEl) return;
+        const current = String(selected || selectEl.value || '5k');
+        selectEl.innerHTML = '';
+        orgSettingsDistanceChoices.forEach(function (choice) {
+            const opt = document.createElement('option');
+            opt.value = choice.value;
+            opt.textContent = choice.label || choice.value;
+            if (choice.value === current) opt.selected = true;
+            selectEl.appendChild(opt);
+        });
+        if (!selectEl.value && orgSettingsDistanceChoices.length) {
+            selectEl.value = orgSettingsDistanceChoices[0].value;
+        }
+    }
+
+    function renderOrgSettingsEventsList() {
+        const listEl = document.getElementById('org-settings-events-list');
+        if (!listEl) return;
+        listEl.innerHTML = '';
+        orgSettingsEventsDraft.forEach(function (event, i) {
+            const tr = document.createElement('tr');
+            const labelInput = document.createElement('input');
+            labelInput.type = 'text';
+            labelInput.value = event.label || '';
+            labelInput.maxLength = 64;
+            labelInput.setAttribute('aria-label', 'Label for ' + event.id);
+            labelInput.addEventListener('input', function () {
+                orgSettingsEventsDraft[i].label = labelInput.value;
+                showOrgFieldError('org-settings-event-error', '');
+                refreshOrgSettingsDirty();
+            });
+
+            const idStack = document.createElement('div');
+            const idText = document.createElement('span');
+            idText.className = 'org-settings-id';
+            idText.textContent = event.id;
+            idStack.appendChild(idText);
+            if (event.legacy) {
+                const note = document.createElement('span');
+                note.className = 'org-settings-note';
+                note.textContent = 'Hidden from new packages';
+                idStack.appendChild(note);
+            }
+
+            const distanceId = String(event.distance || '');
+            const distanceChoice = orgSettingsDistanceChoices.find(function (choice) {
+                return choice.value === distanceId;
+            });
+            const distance = document.createElement('span');
+            distance.className = 'org-settings-id';
+            distance.textContent = distanceChoice
+                ? distanceChoice.label || distanceChoice.value
+                : distanceId;
+            distance.setAttribute('aria-label', 'Distance for ' + event.id);
+
+            const rm = document.createElement('button');
+            rm.type = 'button';
+            rm.className = 'course-btn';
+            rm.textContent = 'Remove';
+            rm.addEventListener('click', function () {
+                if (orgSettingsEventsDraft.length <= 1) {
+                    showOrgFieldError(
+                        'org-settings-event-error',
+                        'At least one event is required.'
+                    );
+                    return;
+                }
+                showOrgFieldError('org-settings-event-error', '');
+                orgSettingsEventsDraft.splice(i, 1);
+                renderOrgSettingsEventsList();
+                refreshOrgSettingsDirty();
+            });
+
+            [
+                orgSettingsField('Label', labelInput),
+                orgSettingsField('Id', idStack),
+                orgSettingsField('Distance', distance),
+                rm,
+            ].forEach(function (node) {
+                const td = document.createElement('td');
+                td.appendChild(node);
+                tr.appendChild(td);
+            });
+            listEl.appendChild(tr);
+        });
+    }
+
+    function tryAddOrgSettingsEvent() {
+        const labelInput = document.getElementById('org-settings-event-label');
+        const idInput = document.getElementById('org-settings-event-id');
+        const distanceInput = document.getElementById('org-settings-event-distance');
+        const label = labelInput ? labelInput.value.trim() : '';
+        const id = slugEventId(idInput && idInput.value);
+        const distance = distanceInput ? distanceInput.value : '5k';
+        if (!label) {
+            showOrgFieldError('org-settings-event-error', 'Enter an event label.');
+            return;
+        }
+        if (!id || !/^[a-z0-9_]{1,16}$/.test(id)) {
+            showOrgFieldError(
+                'org-settings-event-error',
+                'Enter an event id using lowercase letters, digits, or underscore.'
+            );
+            return;
+        }
+        if (
+            orgSettingsEventsDraft.some(function (event) {
+                return event.id === id;
+            })
+        ) {
+            showOrgFieldError('org-settings-event-error', 'Event id already exists.');
+            return;
+        }
+        showOrgFieldError('org-settings-event-error', '');
+        orgSettingsEventsDraft.push({
+            id: id,
+            label: label,
+            long_label: label,
+            distance: distance,
+            legacy: false,
+            _origLabel: label,
+        });
+        if (labelInput) labelInput.value = '';
+        if (idInput) idInput.value = '';
+        orgSettingsEventIdTouched = false;
+        renderOrgSettingsEventsList();
+        refreshOrgSettingsDirty();
+    }
+
+    function syncEventChoicesFromSettings(events) {
+        window.EVENT_CHOICES_FROM_SERVER = (events || []).map(function (event) {
+            return {
+                value: event.id,
+                label: event.label || event.id,
+                long_label: event.long_label || event.label || event.id,
+                distance: event.distance,
+                legacy: !!event.legacy,
+            };
+        });
+        const newHost = document.getElementById('race-config-new-events');
+        if (newHost) {
+            renderPackageEventChoices('race-config-new-events', selectedNewPackageEvents());
+        }
+        const editHost = document.getElementById('race-config-edit-events');
+        if (editHost && editHost.childElementCount) {
+            renderPackageEventChoices('race-config-edit-events', selectedEditPackageEvents());
+        }
+    }
+
+    function eventsPayload() {
+        return orgSettingsEventsDraft.map(function (event) {
+            const label = String(event.label || '').trim();
+            const longLabel =
+                event._origLabel && label !== event._origLabel
+                    ? label
+                    : event.long_label || label;
+            return {
+                id: event.id,
+                label: label,
+                long_label: longLabel,
+                distance: event.distance,
+            };
+        });
     }
 
     function applyOrgResourcesToWorkspace(resources) {
@@ -183,7 +456,10 @@
     async function loadOrgSettingsPanel() {
         const status = document.getElementById('org-settings-status');
         const tzSelect = document.getElementById('org-settings-timezone');
-        if (status) status.textContent = 'Loading…';
+        if (status) {
+            status.dataset.kind = 'loading';
+            status.textContent = 'Loading…';
+        }
         try {
             const resp = await fetch('/api/org/settings', { credentials: 'same-origin' });
             const data = await resp.json().catch(function () {
@@ -208,15 +484,40 @@
                 ];
             }
             renderOrgSettingsResourcesList();
+            orgSettingsDistanceChoices = (
+                settings.distance_choices || orgSettingsDistanceChoices
+            ).map(function (choice) {
+                return {
+                    value: choice.value || choice.id,
+                    label: choice.label || choice.value || choice.id,
+                };
+            });
+            fillEventDistanceSelect(document.getElementById('org-settings-event-distance'));
+            orgSettingsEventsDraft = (settings.events || []).map(function (event) {
+                return {
+                    id: String(event.id || '').toLowerCase(),
+                    label: event.label || event.id,
+                    long_label: event.long_label || event.label || event.id,
+                    distance: event.distance || '5k',
+                    legacy: !!event.legacy,
+                    _origLabel: event.label || event.id,
+                };
+            });
+            renderOrgSettingsEventsList();
             fillTimezoneSelect(
                 tzSelect,
                 data.timezone_choices,
                 settings.display_timezone || 'America/Halifax'
             );
             applyOrgResourcesToWorkspace(orgSettingsResourcesDraft);
-            if (status) status.textContent = '';
+            showOrgFieldError('org-settings-resource-error', '');
+            showOrgFieldError('org-settings-event-error', '');
+            markOrgSettingsClean();
         } catch (err) {
-            if (status) status.textContent = err.message || String(err);
+            if (status) {
+                status.dataset.kind = 'error';
+                status.textContent = err.message || String(err);
+            }
         }
     }
 
@@ -224,8 +525,21 @@
         const status = document.getElementById('org-settings-status');
         const tzSelect = document.getElementById('org-settings-timezone');
         const saveBtn = document.getElementById('org-settings-save');
+        if (
+            orgSettingsEventsDraft.some(function (event) {
+                return !String(event.label || '').trim();
+            })
+        ) {
+            showOrgFieldError('org-settings-event-error', 'Enter a label for every event.');
+            return;
+        }
+        showOrgFieldError('org-settings-event-error', '');
+        showOrgFieldError('org-settings-resource-error', '');
         if (saveBtn) saveBtn.disabled = true;
-        if (status) status.textContent = 'Saving…';
+        if (status) {
+            status.dataset.kind = 'saving';
+            status.textContent = 'Saving…';
+        }
         try {
             const resp = await fetch('/api/org/settings', {
                 method: 'PATCH',
@@ -235,6 +549,7 @@
                     resources: orgSettingsResourcesDraft.map(function (r) {
                         return { code: r.code, label: r.label || r.code.toUpperCase() };
                     }),
+                    events: eventsPayload(),
                     display_timezone: tzSelect ? tzSelect.value : undefined,
                 }),
             });
@@ -254,16 +569,31 @@
                 }
             );
             renderOrgSettingsResourcesList();
+            orgSettingsEventsDraft = (settings.events || orgSettingsEventsDraft).map(function (event) {
+                return {
+                    id: String(event.id || '').toLowerCase(),
+                    label: event.label || event.id,
+                    long_label: event.long_label || event.label || event.id,
+                    distance: event.distance || '5k',
+                    legacy: !!event.legacy,
+                    _origLabel: event.label || event.id,
+                };
+            });
+            renderOrgSettingsEventsList();
+            syncEventChoicesFromSettings(settings.events || orgSettingsEventsDraft);
             fillTimezoneSelect(
                 tzSelect,
                 data.timezone_choices,
                 settings.display_timezone || (tzSelect && tzSelect.value)
             );
             applyOrgResourcesToWorkspace(orgSettingsResourcesDraft);
-            if (status) status.textContent = 'Saved.';
+            orgSettingsHasSaved = true;
+            markOrgSettingsClean();
         } catch (err) {
-            if (status) status.textContent = err.message || String(err);
-        } finally {
+            if (status) {
+                status.dataset.kind = 'error';
+                status.textContent = err.message || String(err);
+            }
             if (saveBtn) saveBtn.disabled = false;
         }
     }
@@ -320,7 +650,7 @@
             },
             settings: {
                 title: 'Settings',
-                lead: 'Org catalog for Build and Plan: resource types, timezone, and shared vocabulary. Packages assemble courses and runners only.',
+                lead: 'Resource types, events, and display timezone for Build and Plan. Packages assemble courses and runners only.',
             },
         };
         const cfg = copy[view] || copy.legs;
@@ -375,7 +705,9 @@
             }
         }
         if (view === 'settings') {
-            loadOrgSettingsPanel();
+            if (!orgSettingsReady || orgSettingsSnapshot() === orgSettingsCleanSnapshot) {
+                loadOrgSettingsPanel();
+            }
         }
     }
 
@@ -1107,10 +1439,47 @@
         if (createBtn) createBtn.addEventListener('click', createPackage);
 
         attachResourceCodeInput(document.getElementById('org-settings-resource-code'));
+        const orgResLabel = document.getElementById('org-settings-resource-label');
+        if (orgResLabel) {
+            orgResLabel.addEventListener('input', function () {
+                showOrgFieldError('org-settings-resource-error', '');
+            });
+        }
+        const orgResCode = document.getElementById('org-settings-resource-code');
+        if (orgResCode) {
+            orgResCode.addEventListener('input', function () {
+                showOrgFieldError('org-settings-resource-error', '');
+            });
+        }
         const orgResAdd = document.getElementById('org-settings-resource-add');
         if (orgResAdd) orgResAdd.addEventListener('click', tryAddOrgSettingsResource);
+        const eventLabelInput = document.getElementById('org-settings-event-label');
+        const eventIdInput = document.getElementById('org-settings-event-id');
+        if (eventLabelInput && eventIdInput) {
+            eventLabelInput.addEventListener('input', function () {
+                showOrgFieldError('org-settings-event-error', '');
+                if (!orgSettingsEventIdTouched) {
+                    eventIdInput.value = slugEventId(eventLabelInput.value);
+                }
+            });
+            eventIdInput.addEventListener('input', function () {
+                showOrgFieldError('org-settings-event-error', '');
+                orgSettingsEventIdTouched = true;
+                eventIdInput.value = slugEventId(eventIdInput.value);
+                if (!eventIdInput.value) orgSettingsEventIdTouched = false;
+            });
+        }
+        const orgEventAdd = document.getElementById('org-settings-event-add');
+        if (orgEventAdd) orgEventAdd.addEventListener('click', tryAddOrgSettingsEvent);
         const orgSave = document.getElementById('org-settings-save');
         if (orgSave) orgSave.addEventListener('click', saveOrgSettingsPanel);
+        const tzSelect = document.getElementById('org-settings-timezone');
+        if (tzSelect) tzSelect.addEventListener('change', refreshOrgSettingsDirty);
+        window.addEventListener('beforeunload', function (event) {
+            if (!orgSettingsReady || orgSettingsSnapshot() === orgSettingsCleanSnapshot) return;
+            event.preventDefault();
+            event.returnValue = '';
+        });
 
         const editCancel = document.getElementById('race-config-edit-cancel');
         if (editCancel) editCancel.addEventListener('click', closeEditPackageModal);

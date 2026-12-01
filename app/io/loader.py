@@ -1,7 +1,5 @@
 import pandas as pd
 
-from app.utils.constants import COURSE_EVENT_IDS
-
 
 def _yn(x):
     s = str(x).strip().lower()
@@ -12,8 +10,14 @@ def _yn(x):
 
 def _normalize_event_flags(df: pd.DataFrame) -> None:
     """Normalize y/n event flag columns (any case, e.g. legacy ``10K``)."""
+    from app.core.event_discovery import event_names_on_record
+
+    flag_ids = {
+        name.lower()
+        for name in event_names_on_record({str(col): "" for col in df.columns})
+    }
     for col in df.columns:
-        if str(col).lower() in COURSE_EVENT_IDS:
+        if str(col).lower() in flag_ids:
             df[col] = df[col].map(_yn)
 
 

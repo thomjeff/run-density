@@ -26,9 +26,18 @@ from tests.unit.test_saved_courses import _patch_roots, _seed_org_legs
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_execute_constants_mirror_catalog():
-    assert execute_constants.COURSE_EVENT_IDS == constants.COURSE_EVENT_IDS
-    assert execute_constants.EVENT_LABELS == constants.EVENT_LABELS
+def test_execute_constants_are_historical_label_fallbacks():
+    """Execute does not mirror the live Settings catalog."""
+    assert execute_constants.COURSE_EVENT_IDS == [
+        "full",
+        "half",
+        "10k",
+        "5k",
+        "elite",
+        "open",
+    ]
+    assert execute_constants.EVENT_LABELS["5k"] == "5K"
+    assert execute_constants.EVENT_LABELS["elite"] == "5K Elite"
 
 
 def test_every_event_distance_is_a_course_distance():
@@ -134,6 +143,92 @@ def test_legacy_package_assigns_one_5k_course_to_elite_and_open(tmp_path, monkey
     assert _segment_flags(package_path, "open") == {"y"}
     assert (package_path / "elite.gpx").is_file()
     assert (package_path / "open.gpx").is_file()
+
+
+def test_5k_walk_settings_package_and_sheet(tmp_path, monkeypatch):
+    _patch_roots(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "app.core.config_package.org_settings.get_runflow_root",
+        lambda: tmp_path,
+    )
+    from app.core.baseline.raceroster_runners import suggest_event_for_sheet
+    from app.core.config_package.org_settings import load_events, save_org_settings
+
+    events = load_events()
+    events.append(
+        {
+            "id": "5k_walk",
+            "label": "5K Walk",
+            "long_label": "5K Walk",
+            "distance": "5k",
+        }
+    )
+    save_org_settings({"events": events})
+    assert suggest_event_for_sheet("5K Walk") == "5k_walk"
+    assert suggest_event_for_sheet("5K Walk Results") == "5k_walk"
+
+    _seed_org_legs(tmp_path, leg_ids=("47", "48"))
+    save_org_course(name="5K Downtown", distance="5k", recipe=["47", "48"])
+    course_id = "01"
+    config_id = create_config_package(
+        "Walk", "", event_day="sat", package_events=["5k_walk"]
+    )["config_id"]
+    manifest = load_config_manifest(config_id)
+    assert manifest["event_catalog"] == [
+        {
+            "id": "5k_walk",
+            "label": "5K Walk",
+            "long_label": "5K Walk",
+            "distance": "5k",
+        }
+    ]
+    _seed_package(config_id, ["5k_walk"])
+    set_package_course_assignments(config_id, {"5k_walk": course_id})
+    build_package_race_exports(config_id)
+    package_path = resolve_config_package_path(config_id)
+    assert (package_path / "5k_walk.gpx").is_file()
+    assert _segment_flags(package_path, "5k_walk") == {"y"}
+
+
+def test_publish_accepts_event_id_from_the_document():
+    from uuid import uuid4
+
+    from app.core.execute.published_plan import validate_manifest
+    from app.core.plan.publish_day_plan import _events_for_day
+    from app.core.progression.payload import event_color
+
+    plan_id = str(uuid4())
+    manifest = validate_manifest(
+        {
+            "schema_version": 1,
+            "plan_id": plan_id,
+            "revision": 1,
+            "calendar_date": "2026-10-24",
+            "weekday_code": "sat",
+            "races": [
+                {
+                    "id": "5k_walk",
+                    "name": "5K Walk",
+                    "course": "courses/5k_walk.geojson",
+                }
+            ],
+            "files": [{"path": "locations.json", "sha256": "abc"}],
+        }
+    )
+    assert manifest["races"][0]["id"] == "5k_walk"
+    assert manifest["races"][0]["name"] == "5K Walk"
+    kept = _events_for_day(
+        {
+            "events": [
+                {"name": "5k_walk", "day": "sat"},
+                {"name": "Not An Id", "day": "sat"},
+            ]
+        },
+        "sat",
+    )
+    assert [event["name"] for event in kept] == ["5k_walk"]
+    assert event_color("5k_walk") == "#34495e"
+    assert event_color("full") == constants.PROGRESSION_EVENT_COLORS["full"]
 
 
 def test_pipeline_helpers_handle_5k():

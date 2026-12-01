@@ -197,9 +197,18 @@ class SavePackageResourcesRequest(BaseModel):
     resources: List[PackageResourceEntry]
 
 
+class OrgEventEntry(BaseModel):
+    id: str = Field(..., min_length=1, max_length=16)
+    label: str = Field(..., min_length=1, max_length=64)
+    long_label: Optional[str] = Field(None, max_length=64)
+    distance: str = Field(..., min_length=1, max_length=16)
+    legacy: Optional[bool] = None
+
+
 class OrgSettingsPatchRequest(BaseModel):
     resources: Optional[List[PackageResourceEntry]] = None
     display_timezone: Optional[str] = None
+    events: Optional[List[OrgEventEntry]] = None
 
 
 class SuggestLocationEventsRequest(BaseModel):
@@ -2070,6 +2079,8 @@ async def api_patch_org_settings(
             patch["resources"] = [r.model_dump() for r in body.resources]
         if body.display_timezone is not None:
             patch["display_timezone"] = body.display_timezone
+        if body.events is not None:
+            patch["events"] = [event.model_dump() for event in body.events]
         save_org_settings(patch)
         return JSONResponse(content={"ok": True, **org_settings_api_payload()})
     except ValueError as e:

@@ -11,8 +11,6 @@ import xml.etree.ElementTree as ET
 import zipfile
 from typing import Any, Dict, List, Optional, Sequence
 
-from app.utils.constants import COURSE_EVENT_IDS
-
 # GPX 1.1 namespace
 GPX_NS = "http://www.topografix.com/GPX/1/1"
 # Match segment_library EVENT_KM_DECIMALS (1 m along-course).
@@ -186,7 +184,10 @@ def enrich_segments_event_distances(
     """
     if not segments:
         return
-    event_ids = event_ids or COURSE_EVENT_IDS
+    if not event_ids:
+        from app.core.config_package.org_settings import catalog_event_ids
+
+        event_ids = catalog_event_ids()
     event_ids_lower = [e.lower() for e in event_ids]
     distances = _event_cumulative_distances(segments, event_ids)
     for i, seg in enumerate(segments):
@@ -207,7 +208,9 @@ def build_segments_csv(course: Dict[str, Any], fmt: str = "pipeline") -> str:
     Event-specific from_km/to_km are cumulative along only segments that use that event.
     """
     segments = course.get("segments") or []
-    event_ids = COURSE_EVENT_IDS
+    from app.core.config_package.org_settings import catalog_event_ids
+
+    event_ids = catalog_event_ids()
     coords = (course.get("geometry") or {}).get("coordinates") or []
     coords_len = len(coords)
     use_pipeline = fmt != "legacy"

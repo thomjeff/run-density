@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import zipfile
 from datetime import date, datetime, timezone
@@ -30,8 +31,11 @@ from app.core.execute.state import (
     record_reopen,
 )
 from app.core.execute.times import wall_hhmmss
-from app.utils.constants import COURSE_EVENT_IDS, DISPLAY_TIMEZONE, EVENT_LABELS
+from app.utils.constants import DISPLAY_TIMEZONE, EVENT_LABELS
 from app.utils.path_mapper import resolve_runflow_root as get_runflow_root
+
+# Ids that can appear on a self-contained plan. Not limited to the seed catalog.
+_EVENT_ID_RE = re.compile(r"^[a-z0-9_]{1,16}$")
 
 SCHEMA_VERSION = 1
 REGISTRY_NAME = "registry.json"
@@ -88,6 +92,11 @@ def assert_uuid(value: Any) -> str:
     except (TypeError, ValueError) as exc:
         msg = "plan_id must be an RFC 4122 UUID."
         raise PublishedPlanError(msg) from exc
+
+
+def is_document_event_id(event_id: str) -> bool:
+    """True when ``event_id`` is a legal column/filename id already on a document."""
+    return bool(_EVENT_ID_RE.fullmatch(str(event_id or "").strip().lower()))
 
 
 def race_display_name(race_id: str) -> str:
@@ -224,8 +233,8 @@ def validate_manifest(manifest: Mapping[str, Any]) -> Dict[str, Any]:
         if not isinstance(race, Mapping):
             raise PublishedPlanError("Each race must be an object.")
         race_id = str(race.get("id") or "").strip().lower()
-        if race_id not in COURSE_EVENT_IDS:
-            msg = f"Race id {race_id!r} is not a Build catalog id."
+        if not is_document_event_id(race_id):
+            msg = f"Race id {race_id!r} is not a valid event id."
             raise PublishedPlanError(msg)
         course = str(race.get("course") or "").strip()
         if not course:

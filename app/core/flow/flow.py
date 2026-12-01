@@ -35,7 +35,6 @@ if TYPE_CHECKING:
 from app.utils.constants import (
     CONFLICT_LENGTH_LONG_SEGMENT_M,
     CONVERGENCE_POINT_TOLERANCE_KM,
-    COURSE_EVENT_IDS,
     DEFAULT_CONFLICT_LENGTH_METERS,
     DEFAULT_CONVERGENCE_STEP_KM,
     DEFAULT_MIN_OVERLAP_DURATION,
@@ -479,8 +478,10 @@ def _get_event_distance_range(segment: pd.Series, event: str) -> Tuple[float, fl
     Returns:
         Tuple of (from_km, to_km) for the event
     """
+    from app.core.config_package.org_settings import catalog_event_ids, is_event_id
+
     event_lower = event.lower()
-    if event_lower in COURSE_EVENT_IDS:
+    if event_lower in catalog_event_ids() or is_event_id(event_lower):
         return _known_event_km_range(segment, event_lower)
     else:
         # Issue #553 Phase 4.2: Dynamic lookup for any event name
@@ -511,12 +512,11 @@ def _get_segment_events(segment: pd.Series) -> List[str]:
     Returns:
         Lowercase event ids flagged ``y`` on the segment, in COURSE_EVENT_IDS order
     """
+    from app.core.event_discovery import event_names_on_record, resolve_event_flag
+
     events = []
-    for event_id in COURSE_EVENT_IDS:
-        flag = segment.get(event_id)
-        if event_id == "10k" and flag != "y":
-            flag = segment.get("10K")
-        if flag == "y":
+    for event_id in event_names_on_record(segment):
+        if resolve_event_flag(segment, event_id) == "y":
             events.append(event_id)
     return events
 
@@ -2918,26 +2918,26 @@ def _generate_flow_type_analysis(segment: Dict[str, Any], flow_type: str) -> Lis
     if flow_type == "merge":
         analysis_lines.append("🔄 MERGE ANALYSIS:")
         analysis_lines.append(
-            f"   • {segment['event_a']} runners in merge zone: {segment['overtaking_a']}/{segment['total_a']} ({segment['overtaking_a']/segment['total_a']*100:.1f}%)"
+            f"   • {segment['event_a']} runners in merge zone: {segment['overtaking_a']}/{segment['total_a']} ({segment['overtaking_a'] / segment['total_a'] * 100:.1f}%)"
         )
         analysis_lines.append(
-            f"   • {segment['event_b']} runners in merge zone: {segment['overtaking_b']}/{segment['total_b']} ({segment['overtaking_b']/segment['total_b']*100:.1f}%)"
+            f"   • {segment['event_b']} runners in merge zone: {segment['overtaking_b']}/{segment['total_b']} ({segment['overtaking_b'] / segment['total_b'] * 100:.1f}%)"
         )
     elif flow_type == "diverge":
         analysis_lines.append("↗️ DIVERGE ANALYSIS:")
         analysis_lines.append(
-            f"   • {segment['event_a']} runners in diverge zone: {segment['overtaking_a']}/{segment['total_a']} ({segment['overtaking_a']/segment['total_a']*100:.1f}%)"
+            f"   • {segment['event_a']} runners in diverge zone: {segment['overtaking_a']}/{segment['total_a']} ({segment['overtaking_a'] / segment['total_a'] * 100:.1f}%)"
         )
         analysis_lines.append(
-            f"   • {segment['event_b']} runners in diverge zone: {segment['overtaking_b']}/{segment['total_b']} ({segment['overtaking_b']/segment['total_b']*100:.1f}%)"
+            f"   • {segment['event_b']} runners in diverge zone: {segment['overtaking_b']}/{segment['total_b']} ({segment['overtaking_b'] / segment['total_b'] * 100:.1f}%)"
         )
     else:  # overtake (default)
         analysis_lines.append("👥 OVERTAKE ANALYSIS:")
         analysis_lines.append(
-            f"   • {segment['event_a']} runners overtaking: {segment['overtaking_a']}/{segment['total_a']} ({segment['overtaking_a']/segment['total_a']*100:.1f}%)"
+            f"   • {segment['event_a']} runners overtaking: {segment['overtaking_a']}/{segment['total_a']} ({segment['overtaking_a'] / segment['total_a'] * 100:.1f}%)"
         )
         analysis_lines.append(
-            f"   • {segment['event_b']} runners overtaking: {segment['overtaking_b']}/{segment['total_b']} ({segment['overtaking_b']/segment['total_b']*100:.1f}%)"
+            f"   • {segment['event_b']} runners overtaking: {segment['overtaking_b']}/{segment['total_b']} ({segment['overtaking_b'] / segment['total_b'] * 100:.1f}%)"
         )
 
     # Common analysis for all flow types
@@ -4102,10 +4102,10 @@ def _apply_f1_validation_if_needed(
             if main_a != val_a or main_b != val_b:
                 logging.warning(f"F1 {event_a} vs {event_b} DISCREPANCY DETECTED!")
                 logging.warning(
-                    f"  Current calculation: {main_a} ({main_a/len(df_a)*100:.1f}%), {main_b} ({main_b/len(df_b)*100:.1f}%)"
+                    f"  Current calculation: {main_a} ({main_a / len(df_a) * 100:.1f}%), {main_b} ({main_b / len(df_b) * 100:.1f}%)"
                 )
                 logging.warning(
-                    f"  Validation results:  {val_a} ({val_a/len(df_a)*100:.1f}%), {val_b} ({val_b/len(df_b)*100:.1f}%)"
+                    f"  Validation results:  {val_a} ({val_a / len(df_a) * 100:.1f}%), {val_b} ({val_b / len(df_b) * 100:.1f}%)"
                 )
                 logging.warning("  Using validation results.")
                 return (
@@ -4713,8 +4713,8 @@ def generate_tot_report(tot_data: Dict[str, Any]) -> str:
             )
             report.append("-" * 40)
             for i, period in enumerate(metric["periods"], 1):
-                start_time = f"{int(period['start_minutes']//60):02d}:{int(period['start_minutes']%60):02d}"
-                end_time = f"{int(period['end_minutes']//60):02d}:{int(period['end_minutes']%60):02d}"
+                start_time = f"{int(period['start_minutes'] // 60):02d}:{int(period['start_minutes'] % 60):02d}"
+                end_time = f"{int(period['end_minutes'] // 60):02d}:{int(period['end_minutes'] % 60):02d}"
                 report.append(
                     f"  {i:2d}. {start_time} - {end_time} ({period['duration_minutes']:.1f}m)"
                 )
@@ -4735,9 +4735,11 @@ def _extract_segment_parameters_from_new_format(
     event_a_lower = event_a.lower()
     event_b_lower = event_b.lower()
 
-    if event_a_lower not in COURSE_EVENT_IDS:
+    from app.core.config_package.org_settings import is_event_id
+
+    if not is_event_id(event_a_lower):
         raise ValueError(f"Unsupported event type: {event_a}")
-    if event_b_lower not in COURSE_EVENT_IDS:
+    if not is_event_id(event_b_lower):
         raise ValueError(f"Unsupported event type: {event_b}")
     from_km_a, to_km_a = _known_event_km_range(segment, event_a_lower)
     from_km_b, to_km_b = _known_event_km_range(segment, event_b_lower)

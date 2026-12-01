@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Mapping, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 from zoneinfo import ZoneInfo, available_timezones
 
 from app.core.locations.schema import (
@@ -21,6 +22,7 @@ from app.core.locations.schema import (
     normalize_resource_registry,
 )
 from app.utils.constants import (
+    COURSE_DISTANCE_IDS,
     COURSE_DISTANCES,
     DAY_SHORT_CODES,
     DISPLAY_TIMEZONE,
@@ -36,6 +38,18 @@ logger = logging.getLogger(__name__)
 
 SETTINGS_FILENAME = "settings.json"
 SCHEMA_VERSION = 1
+
+# Event ids are column prefixes and filenames ({id}_from_km, {id}.gpx).
+EVENT_ID_RE = re.compile(r"^[a-z0-9_]{1,16}$")
+EVENT_ID_MAX_LEN = 16
+
+# Nominal kilometres for pace. Keyed by course distance, not event id.
+DISTANCE_KM: Dict[str, float] = {
+    "5k": 5.0,
+    "10k": 10.0,
+    "half": 21.1,
+    "full": 42.2,
+}
 
 # Preferred zones appear first in the Settings dropdown.
 _PREFERRED_TIMEZONES = (
@@ -79,6 +93,84 @@ def normalize_display_timezone(raw: Any) -> str:
     return tz
 
 
+def is_event_id(event_id: str) -> bool:
+    return bool(EVENT_ID_RE.fullmatch(str(event_id or "").strip().lower()))
+
+
+def seed_events() -> List[Dict[str, Any]]:
+    """In-code event catalog used when settings.json has no ``events`` key."""
+    out: List[Dict[str, Any]] = []
+    for event in RACE_EVENTS:
+        label = str(event.get("label") or event["id"])
+        out.append(
+            {
+                "id": event["id"],
+                "label": label,
+                "long_label": str(event.get("long_label") or label),
+                "distance": event["distance"],
+                "legacy": bool(event.get("legacy")),
+            }
+        )
+    return out
+
+
+def _seed_legacy_ids() -> set:
+    return {event["id"] for event in seed_events() if event.get("legacy")}
+
+
+def normalize_events(raw: Any) -> List[Dict[str, Any]]:
+    """Validate a Settings event list. New ids are never legacy."""
+    if not isinstance(raw, list) or not raw:
+        raise ValueError("At least one event is required")
+    legacy_ids = _seed_legacy_ids()
+    out: List[Dict[str, Any]] = []
+    seen: set = set()
+    for item in raw:
+        if not isinstance(item, Mapping):
+            raise ValueError("Each event must be an object")
+        eid = str(item.get("id") or "").strip().lower()
+        if not EVENT_ID_RE.fullmatch(eid):
+            raise ValueError(
+                f"Invalid event id '{item.get('id')}': use lowercase letters, "
+                f"digits, and underscores (max {EVENT_ID_MAX_LEN})."
+            )
+        if eid in seen:
+            raise ValueError(f"Duplicate event id '{eid}'")
+        seen.add(eid)
+        label = str(item.get("label") or "").strip()
+        if not label:
+            raise ValueError(f"Event '{eid}' needs a label")
+        long_label = str(item.get("long_label") or "").strip() or label
+        distance = str(item.get("distance") or "").strip().lower()
+        if distance not in COURSE_DISTANCE_IDS:
+            raise ValueError(f"Unknown distance '{distance}' for event '{eid}'")
+        out.append(
+            {
+                "id": eid,
+                "label": label,
+                "long_label": long_label,
+                "distance": distance,
+                "legacy": eid in legacy_ids,
+            }
+        )
+    return out
+
+
+def _event_choices_from_events(
+    events: Sequence[Mapping[str, Any]],
+) -> List[Dict[str, Any]]:
+    return [
+        {
+            "value": event["id"],
+            "label": event.get("label") or event["id"],
+            "long_label": event.get("long_label") or event.get("label") or event["id"],
+            "distance": event.get("distance") or "",
+            "legacy": bool(event.get("legacy")),
+        }
+        for event in events
+    ]
+
+
 def _choice_dicts(values: Sequence[Any]) -> List[Dict[str, str]]:
     out: List[Dict[str, str]] = []
     for item in values:
@@ -104,6 +196,7 @@ def _choice_dicts(values: Sequence[Any]) -> List[Dict[str, str]]:
 
 def default_org_settings() -> Dict[str, Any]:
     """In-code seed used when settings.json is missing."""
+    events = seed_events()
     return {
         "schema_version": SCHEMA_VERSION,
         "updated": None,
@@ -112,9 +205,8 @@ def default_org_settings() -> Dict[str, Any]:
         "location_types": [
             {"value": t, "label": str(t).capitalize()} for t in LOCATION_TYPE_CHOICES
         ],
-        "event_choices": [
-            {"value": e["id"], "label": e.get("label") or e["id"]} for e in RACE_EVENTS
-        ],
+        "events": events,
+        "event_choices": _event_choices_from_events(events),
         "distance_choices": [
             {"value": d["id"], "label": d.get("label") or d["id"]}
             for d in COURSE_DISTANCES
@@ -137,9 +229,17 @@ def _merge_settings(raw: Mapping[str, Any]) -> Dict[str, Any]:
         str(raw.get("display_timezone") or DISPLAY_TIMEZONE).strip() or DISPLAY_TIMEZONE
     )
     out["resources"] = normalize_resource_registry(raw.get("resources"))
+    if isinstance(raw.get("events"), list) and raw.get("events"):
+        try:
+            out["events"] = normalize_events(raw.get("events"))
+        except ValueError as exc:
+            logger.warning("Ignoring invalid org events; using seed: %s", exc)
+            out["events"] = seed_events()
+    else:
+        out["events"] = seed_events()
+    out["event_choices"] = _event_choices_from_events(out["events"])
     for key in (
         "location_types",
-        "event_choices",
         "distance_choices",
         "segment_schema_choices",
         "segment_direction_choices",
@@ -177,9 +277,11 @@ def save_org_settings(patch: Mapping[str, Any]) -> Dict[str, Any]:
         merged["display_timezone"] = normalize_display_timezone(
             patch.get("display_timezone")
         )
+    if "events" in patch:
+        merged["events"] = normalize_events(patch.get("events"))
+    merged["event_choices"] = _event_choices_from_events(merged.get("events") or [])
     for key in (
         "location_types",
-        "event_choices",
         "distance_choices",
         "segment_schema_choices",
         "segment_direction_choices",
@@ -211,6 +313,108 @@ def org_resource_registry() -> List[Dict[str, str]]:
 
 def org_resource_codes() -> List[str]:
     return [str(r["code"]) for r in org_resource_registry()]
+
+
+def load_events() -> List[Dict[str, Any]]:
+    """Org event catalog. Seed events when settings have not customized them."""
+    events = load_org_settings().get("events")
+    if not isinstance(events, list) or not events:
+        return seed_events()
+    return [dict(event) for event in events]
+
+
+def catalog_event_ids(*, include_legacy: bool = True) -> List[str]:
+    events = load_events()
+    if include_legacy:
+        return [event["id"] for event in events]
+    return [event["id"] for event in events if not event.get("legacy")]
+
+
+def active_event_ids() -> List[str]:
+    """Events offered for new packages (legacy elite/open excluded)."""
+    return catalog_event_ids(include_legacy=False)
+
+
+def event_by_id(event_id: str) -> Optional[Dict[str, Any]]:
+    key = str(event_id or "").strip().lower()
+    if not key:
+        return None
+    for event in load_events():
+        if event["id"] == key:
+            return dict(event)
+    return None
+
+
+def event_label(event_id: str, long: bool = False) -> str:
+    """Display label for an event id; unknown ids fall back to upper case."""
+    event = event_by_id(event_id)
+    key = str(event_id or "").strip()
+    if not event:
+        return key.upper()
+    if long:
+        return str(event.get("long_label") or event.get("label") or key)
+    return str(event.get("label") or key)
+
+
+def event_distance(event_id: str) -> Optional[str]:
+    event = event_by_id(event_id)
+    if not event:
+        return None
+    distance = str(event.get("distance") or "").strip().lower()
+    return distance or None
+
+
+def distance_km(distance_id: str) -> float:
+    key = str(distance_id or "").strip().lower()
+    if key not in DISTANCE_KM:
+        known = ", ".join(DISTANCE_KM)
+        raise ValueError(f"Unknown distance '{distance_id}'; known: {known}")
+    return float(DISTANCE_KM[key])
+
+
+def distance_km_for_event(event_id: str) -> float:
+    distance = event_distance(event_id)
+    if not distance:
+        allowed = ", ".join(active_event_ids())
+        raise ValueError(f"Unknown or inactive event '{event_id}'; allowed: {allowed}")
+    return distance_km(distance)
+
+
+def event_catalog_snapshot(event_ids: Sequence[str]) -> List[Dict[str, str]]:
+    """Package-local copy of the events it selected."""
+    by_id = {event["id"]: event for event in load_events()}
+    out: List[Dict[str, str]] = []
+    for raw in event_ids:
+        eid = str(raw or "").strip().lower()
+        event = by_id.get(eid)
+        if not event:
+            continue
+        out.append(
+            {
+                "id": event["id"],
+                "label": event["label"],
+                "long_label": event.get("long_label") or event["label"],
+                "distance": event["distance"],
+            }
+        )
+    return out
+
+
+def snapshot_event_distance(
+    catalog: Optional[Sequence[Mapping[str, Any]]], event_id: str
+) -> Optional[str]:
+    """Distance recorded on a package snapshot, if that event is present."""
+    key = str(event_id or "").strip().lower()
+    if not key or not catalog:
+        return None
+    for event in catalog:
+        if not isinstance(event, Mapping):
+            continue
+        if str(event.get("id") or "").strip().lower() != key:
+            continue
+        distance = str(event.get("distance") or "").strip().lower()
+        return distance or None
+    return None
 
 
 def org_settings_api_payload() -> Dict[str, Any]:

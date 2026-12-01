@@ -15,8 +15,6 @@ from dataclasses import dataclass, field
 from itertools import combinations
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-from app.utils.constants import COURSE_EVENT_IDS
-
 FLOW_CSV_COLUMNS = [
     "flow_id",
     "seg_id",
@@ -188,7 +186,11 @@ def build_flow_csv_from_segments(  # noqa: C901
     Same-event rows are omitted unless ``include_same_event_pairs`` is True
     (legacy) or supplied via ``overrides`` with distinct km windows.
     """
-    event_ids = [e.lower() for e in (event_ids or COURSE_EVENT_IDS)]
+    if not event_ids:
+        from app.core.config_package.org_settings import catalog_event_ids
+
+        event_ids = catalog_event_ids()
+    event_ids = [e.lower() for e in event_ids]
     segment_by_id = {
         str(seg.get("seg_id", "")).strip(): seg
         for seg in segments

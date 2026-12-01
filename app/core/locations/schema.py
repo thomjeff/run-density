@@ -27,7 +27,8 @@ DEFAULT_PACKAGE_RESOURCES: List[Dict[str, str]] = [
 _RESOURCE_CODE_RE = re.compile(r"^[a-z][a-z0-9_]{0,15}$")
 
 # Package / pipeline pass-level CSV (one row per timed pass).
-PASSES_CSV_PREFIX_COLUMNS: List[str] = [
+# Event flag columns are inserted between zone and buffer at export time.
+_PASSES_PREFIX_HEAD: List[str] = [
     "pass_id",
     "loc_id",
     "pass_key",
@@ -39,10 +40,14 @@ PASSES_CSV_PREFIX_COLUMNS: List[str] = [
     "seg_id",
     "day",
     "zone",
-    *COURSE_EVENT_IDS,
+]
+_PASSES_PREFIX_TAIL: List[str] = [
     "buffer",
     "interval",
 ]
+PASSES_CSV_PREFIX_COLUMNS: List[str] = (
+    _PASSES_PREFIX_HEAD + list(COURSE_EVENT_IDS) + _PASSES_PREFIX_TAIL
+)
 
 # Back-compat alias used by older call sites during cutover.
 LOCATIONS_CSV_PREFIX_COLUMNS: List[str] = PASSES_CSV_PREFIX_COLUMNS
@@ -55,6 +60,15 @@ LOCATIONS_CSV_SUFFIX_COLUMNS: List[str] = [
 ]
 
 EVENT_FLAG_COLUMNS: List[str] = list(COURSE_EVENT_IDS)
+
+
+def event_flag_columns(event_ids: Optional[Sequence[str]] = None) -> List[str]:
+    """Event flag columns. Defaults to the org catalog (seed when unset)."""
+    if event_ids is not None:
+        return [str(event).strip().lower() for event in event_ids if str(event).strip()]
+    from app.core.config_package.org_settings import catalog_event_ids
+
+    return catalog_event_ids()
 
 
 def count_column(resource_code: str) -> str:
@@ -101,11 +115,17 @@ def ensure_manifest_resources(manifest: Dict[str, Any]) -> List[Dict[str, str]]:
     return registry
 
 
-def passes_csv_columns(resource_codes: Sequence[str]) -> List[str]:
+def passes_csv_columns(
+    resource_codes: Sequence[str],
+    event_ids: Optional[Sequence[str]] = None,
+) -> List[str]:
     codes = [normalize_resource_code(c) for c in resource_codes]
     count_cols = [count_column(c) for c in codes]
+    flags = event_flag_columns(event_ids)
     return (
-        list(PASSES_CSV_PREFIX_COLUMNS)
+        list(_PASSES_PREFIX_HEAD)
+        + flags
+        + list(_PASSES_PREFIX_TAIL)
         + count_cols
         + list(LOCATIONS_CSV_SUFFIX_COLUMNS)
     )
@@ -149,7 +169,7 @@ def _default_location_fields() -> Dict[str, Any]:
         "contact": "",
         "notes": "",
     }
-    for ev in EVENT_FLAG_COLUMNS:
+    for ev in event_flag_columns():
         fields[ev] = "n"
     return fields
 
@@ -239,7 +259,7 @@ def normalize_location_record(
     out.pop("loc_description", None)
     out.pop("loc_direction", None)
 
-    for ev in EVENT_FLAG_COLUMNS:
+    for ev in event_flag_columns():
         out[ev] = _yn(out.get(ev), "n")
 
     out["onepage"] = _yn(out.get("onepage"), "n")
@@ -313,7 +333,7 @@ def location_to_csv_row(
         "contact": normalized.get("contact", ""),
         "notes": normalized.get("notes", ""),
     }
-    for ev in EVENT_FLAG_COLUMNS:
+    for ev in event_flag_columns():
         row[ev] = normalized.get(ev, "n")
     resources = normalized.get("resources") or {}
     for code in resource_codes:

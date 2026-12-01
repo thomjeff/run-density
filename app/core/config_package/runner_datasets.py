@@ -33,9 +33,9 @@ from app.core.config_package.runner_files import (
 from app.core.config_package.storage import (
     delete_config_package,
     load_config_manifest,
-    normalize_package_events,
     resolve_config_package_path,
     save_config_manifest,
+    stored_package_event_ids,
     validate_config_id,
 )
 from app.utils.run_id import generate_run_id, get_runflow_root
@@ -228,7 +228,7 @@ def list_compatible_runner_datasets(
 
 def package_required_runner_events(config_id: str) -> List[str]:
     manifest = load_config_manifest(config_id)
-    return normalize_package_events(manifest.get("package_events"))
+    return stored_package_event_ids(manifest.get("package_events"))
 
 
 def _write_dataset_tree(
@@ -708,7 +708,7 @@ def assign_runner_dataset(  # noqa: C901
     cid = validate_config_id(config_id)
     package_path = resolve_config_package_path(cid)
     manifest = load_config_manifest(cid)
-    required = normalize_package_events(manifest.get("package_events"))
+    required = stored_package_event_ids(manifest.get("package_events"))
     if not required:
         raise ValueError("Package has no events; cannot assign a runner dataset")
 
@@ -793,7 +793,7 @@ def assign_runner_dataset_or_delete_package(
 def get_package_runner_assignment(config_id: str) -> Dict[str, Any]:
     cid = validate_config_id(config_id)
     manifest = load_config_manifest(cid)
-    required = normalize_package_events(manifest.get("package_events"))
+    required = stored_package_event_ids(manifest.get("package_events"))
     assigned_id = manifest.get("runners_dataset_id")
     dataset = None
     if assigned_id:

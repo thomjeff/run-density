@@ -216,6 +216,7 @@ MOTION_QUINTILE_PARTNER_DWELL_SEC = MOTION_STREAM_WINDOW_SEC
 
 # Plan Progression map (#864): downsample event GPX for the browser interpolator.
 PROGRESSION_POLYLINE_MAX_POINTS = 400
+# Unknown event ids use the fallback in app.core.progression.payload.event_color.
 PROGRESSION_EVENT_COLORS = {
     "full": "#1a5276",
     "half": "#c0392b",
@@ -268,12 +269,13 @@ LEG_MAP_NO_SNAP_LOCATION_TYPES = ["extract", "aid"]
 
 LOCATION_PLACEMENT_CHOICES = ["along", "off", "start", "end"]
 
-# Distances and events (Issue #955). A course belongs to a distance; a package
-# runs events, and each event has a distance. Event ids prefix per-event
-# columns ({event}_from_km) and runner files ({event}_runners.csv), so they
-# must stay lowercase letters, digits, and underscores. Legacy events still
-# load in existing packages, runs, and Day Plans but are not offered for new
-# packages. Execute mirrors these in app/utils/execute_constants.py.
+# Distances and events (Issue #955, #973). A course belongs to a distance; a
+# package runs events, and each event has a distance. Event ids prefix
+# per-event columns ({event}_from_km) and runner files ({event}_runners.csv),
+# so they must stay lowercase letters, digits, and underscores. This list is
+# the seed for Build → Settings. The live catalog is runflow/org/settings.json.
+# Legacy events still load in existing packages but are not offered for new
+# packages. Execute keeps a historical label fallback in execute_constants.py.
 COURSE_DISTANCES = [
     {"id": "5k", "label": "5K"},
     {"id": "10k", "label": "10K"},
