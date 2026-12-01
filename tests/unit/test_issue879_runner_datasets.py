@@ -7,6 +7,7 @@ import pytest
 from app.core.config_package.runner_datasets import (
     assign_runner_dataset,
     assign_runner_dataset_or_delete_package,
+    combine_runner_datasets,
     create_runner_dataset,
     create_scenario_dataset,
     delete_runner_dataset,
@@ -120,7 +121,9 @@ def test_scenario_creates_new_dataset_and_preserves_source(tmp_path, monkeypatch
         "Actuals",
         [("10k_runners.csv", _csv("10k", ["a1", "a2", "a3"]))],
     )
-    source_path = tmp_path / "org" / "runners" / source["dataset_id"] / "10k_runners.csv"
+    source_path = (
+        tmp_path / "org" / "runners" / source["dataset_id"] / "10k_runners.csv"
+    )
     before = source_path.read_bytes()
     scenario = create_scenario_dataset(
         source["dataset_id"],
@@ -196,7 +199,9 @@ def test_assign_copies_required_files_and_records_provenance(tmp_path, monkeypat
     assert manifest["runners_dataset_id"] == dataset["dataset_id"]
 
 
-def test_assign_rejects_incomplete_dataset_without_changing_package(tmp_path, monkeypatch):
+def test_assign_rejects_incomplete_dataset_without_changing_package(
+    tmp_path, monkeypatch
+):
     _patch_roots(tmp_path, monkeypatch)
     pkg = create_config_package(
         "Race", "", event_day="sun", package_events=["10k", "half", "full"]
@@ -238,9 +243,7 @@ def test_assign_rejects_incomplete_dataset_without_changing_package(tmp_path, mo
 
 def test_assign_rolls_back_when_manifest_save_fails(tmp_path, monkeypatch):
     _patch_roots(tmp_path, monkeypatch)
-    pkg = create_config_package(
-        "Race", "", event_day="sun", package_events=["10k"]
-    )
+    pkg = create_config_package("Race", "", event_day="sun", package_events=["10k"])
     package_dir = tmp_path / "config" / pkg["config_id"]
     existing = _csv("10k", ["keep"])
     (package_dir / "10k_runners.csv").write_bytes(existing)
@@ -302,9 +305,10 @@ def test_create_package_with_dataset_freezes_files(tmp_path, monkeypatch):
     assert assigned["runners_dataset_id"] == dataset["dataset_id"]
     assert (package_dir / "10k_runners.csv").is_file()
     assert (package_dir / "half_runners.csv").is_file()
-    assert load_config_manifest(pkg["config_id"])["runners_dataset_id"] == dataset[
-        "dataset_id"
-    ]
+    assert (
+        load_config_manifest(pkg["config_id"])["runners_dataset_id"]
+        == dataset["dataset_id"]
+    )
 
 
 def test_incompatible_dataset_on_create_deletes_package(tmp_path, monkeypatch):
@@ -343,9 +347,10 @@ def test_scenario_preview_writes_nothing_and_matches_create(tmp_path, monkeypatc
         label="Grown",
         control_variables=controls,
     )
-    assert created["summary"]["10k"]["participants"] == preview["scenario_summary"][
-        "10k"
-    ]["participants"]
+    assert (
+        created["summary"]["10k"]["participants"]
+        == preview["scenario_summary"]["10k"]["participants"]
+    )
     assert (
         created["lineage"]["events"]["10k"]["participants_delta"]
         == preview["events"]["10k"]["participants_delta"]
@@ -362,9 +367,7 @@ def test_delete_and_archive_blocked_while_package_uses_dataset(tmp_path, monkeyp
         "Field",
         [("10k_runners.csv", _csv("10k", ["a1"]))],
     )
-    pkg = create_config_package(
-        "Race", "", event_day="sun", package_events=["10k"]
-    )
+    pkg = create_config_package("Race", "", event_day="sun", package_events=["10k"])
     assign_runner_dataset(pkg["config_id"], dataset["dataset_id"])
     users = packages_using_dataset(dataset["dataset_id"])
     assert any(u["config_id"] == pkg["config_id"] for u in users)
@@ -387,3 +390,75 @@ def test_delete_and_archive_blocked_while_package_uses_dataset(tmp_path, monkeyp
     assert archived["archived"] is True
     delete_runner_dataset(dataset["dataset_id"])
     assert not (tmp_path / "org" / "runners" / dataset["dataset_id"]).exists()
+
+
+def test_combined_csv_splits_into_one_file_per_event(tmp_path, monkeypatch):
+    _patch_roots(tmp_path, monkeypatch)
+    half_body = _csv("half", ["b1"], distance=21.1).split(b"\n", 1)[1]
+    raw = _csv("10k", ["a1", "a2"]) + half_body
+    created = create_runner_dataset("Both", [("combined_runners.csv", raw)])
+    assert created["events"] == ["half", "10k"]
+    assert any("split into" in note for note in created["import_notes"])
+    dest = tmp_path / "org" / "runners" / created["dataset_id"]
+    assert (dest / "10k_runners.csv").is_file()
+    assert (dest / "half_runners.csv").is_file()
+    assert created["summary"]["10k"]["participants"] == 2
+    assert created["summary"]["half"]["participants"] == 1
+
+
+def test_blank_rows_are_skipped(tmp_path, monkeypatch):
+    _patch_roots(tmp_path, monkeypatch)
+    raw = _csv("10k", ["a1", "a2"]) + b",,,,\n,,,,\n"
+    created = create_runner_dataset("Clean", [("10k_runners.csv", raw)])
+    assert created["summary"]["10k"]["participants"] == 2
+    assert created["import_notes"] == ["10k_runners.csv: skipped 2 blank rows."]
+    stored = (
+        tmp_path / "org" / "runners" / created["dataset_id"] / "10k_runners.csv"
+    ).read_text(encoding="utf-8")
+    assert ",,,," not in stored
+    assert "a1" in stored and "a2" in stored
+
+
+def test_combine_datasets_copies_event_files(tmp_path, monkeypatch):
+    _patch_roots(tmp_path, monkeypatch)
+    tenk = create_runner_dataset(
+        "10K field", [("10k_runners.csv", _csv("10k", ["a1"]))]
+    )
+    half = create_runner_dataset(
+        "Half field",
+        [("half_runners.csv", _csv("half", ["b1"], distance=21.1))],
+    )
+    combined = combine_runner_datasets(
+        "Race week",
+        [tenk["dataset_id"], half["dataset_id"]],
+    )
+    assert combined["events"] == ["half", "10k"]
+    assert combined["lineage"]["combined_from"] == [
+        tenk["dataset_id"],
+        half["dataset_id"],
+    ]
+    assert (
+        tmp_path / "org" / "runners" / tenk["dataset_id"] / "10k_runners.csv"
+    ).is_file()
+    pkg = create_config_package(
+        "Saturday", "", event_day="sat", package_events=["10k", "half"]
+    )
+    assignment = get_package_runner_assignment(pkg["config_id"])
+    compatible = {row["dataset_id"] for row in assignment["compatible_datasets"]}
+    partial = {row["dataset_id"]: row for row in assignment["partial_datasets"]}
+    assert combined["dataset_id"] in compatible
+    assert tenk["dataset_id"] in partial
+    assert partial[tenk["dataset_id"]]["missing_events"] == ["half"]
+    assert partial[half["dataset_id"]]["missing_events"] == ["10k"]
+
+    other = create_runner_dataset(
+        "Another 10K", [("10k_runners.csv", _csv("10k", ["c1"]))]
+    )
+    with pytest.raises(ValueError, match="more than one dataset"):
+        combine_runner_datasets("Clash", [tenk["dataset_id"], other["dataset_id"]])
+    clash = create_runner_dataset(
+        "Shared id",
+        [("half_runners.csv", _csv("half", ["a1"], distance=21.1))],
+    )
+    with pytest.raises(ValueError, match="Duplicate runner_id"):
+        combine_runner_datasets("Ids", [tenk["dataset_id"], clash["dataset_id"]])

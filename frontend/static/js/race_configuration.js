@@ -642,11 +642,11 @@
             },
             packages: {
                 title: 'Packages',
-                lead: 'Each package assigns one course per event (Full, Half, 10K, 5K, …) and a compatible runner dataset for analysis.',
+                lead: 'Each package assigns one course per event and one runner dataset that includes every event on the package.',
             },
             runners: {
                 title: 'Runners',
-                lead: 'Immutable runner datasets used in planning. Import Race Roster results or CSV actuals, or create a scenario as a new dataset; packages select which dataset to use.',
+                lead: 'A dataset is one file per event. Import those files together. A package can use the dataset only when every package event is included.',
             },
             settings: {
                 title: 'Settings',
@@ -1241,8 +1241,9 @@
             select.appendChild(placeholder);
             if (help) {
                 help.textContent =
-                    'Only datasets that include every selected event are listed. Extra event files on the dataset are allowed.';
+                    'A package uses one dataset that includes every selected event.';
             }
+            renderNewPackageCombine(required, []);
             return;
         }
         const compatible = newPackageDatasets.filter(function (row) {
@@ -1263,16 +1264,34 @@
             opt.textContent =
                 (row.label || row.dataset_id) +
                 ' (' +
-                ((row.events || []).join(', ') || '') +
+                ((row.events || []).map(formatEventLabel).join(', ') || '') +
                 ')';
             if (row.dataset_id === previous) opt.selected = true;
             select.appendChild(opt);
         });
         if (help) {
-            help.textContent = compatible.length
-                ? 'Only datasets that include every selected event are listed. Extra event files on the dataset are allowed.'
-                : 'No dataset includes all selected events. Import actuals under Build → Runners, or create the package and assign later.';
+            help.textContent = 'A package uses one dataset that includes every selected event.';
         }
+        renderNewPackageCombine(required, compatible);
+    }
+
+    function renderNewPackageCombine(required, compatible) {
+        if (!window.runnerDatasets || !window.runnerDatasets.renderPartialCombine) return;
+        window.runnerDatasets.renderPartialCombine(
+            document.getElementById('race-config-new-runners-combine'),
+            {
+                required: required,
+                datasets: newPackageDatasets,
+                hasCompatible: compatible.length > 0,
+                onCreated: async function (dataset) {
+                    await loadNewPackageDatasets();
+                    const select = document.getElementById('race-config-new-runners-dataset');
+                    if (select && dataset && dataset.dataset_id) {
+                        select.value = dataset.dataset_id;
+                    }
+                },
+            }
+        );
     }
 
     async function loadNewPackageDatasets() {

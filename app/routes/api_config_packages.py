@@ -26,6 +26,7 @@ from pydantic import BaseModel, Field
 from app.core.config_package import (
     assign_runner_dataset,
     assign_runner_dataset_or_delete_package,
+    combine_runner_datasets,
     create_config_package,
     create_runner_dataset,
     create_scenario_dataset,
@@ -172,6 +173,12 @@ class UpdateRunnerDatasetRequest(BaseModel):
 
 class ArchiveRunnerDatasetRequest(BaseModel):
     archived: bool = True
+
+
+class CombineRunnerDatasetsRequest(BaseModel):
+    label: str = Field(..., min_length=1, max_length=120)
+    description: str = Field("", max_length=255)
+    dataset_ids: List[str] = Field(..., min_length=2)
 
 
 class SaveConfigCourseRequest(BaseModel):
@@ -1260,6 +1267,32 @@ async def api_create_org_runner_dataset(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Failed to create runner dataset: {e}",
+        )
+
+
+@router.post("/api/org/runners/combine")
+async def api_combine_org_runner_datasets(
+    request: Request,
+    body: CombineRunnerDatasetsRequest,
+) -> JSONResponse:
+    """Copy event files from two or more datasets into a new dataset (Issue #975)."""
+    require_auth(request)
+    try:
+        dataset = combine_runner_datasets(
+            body.label,
+            body.dataset_ids,
+            description=body.description,
+        )
+        return JSONResponse(content={"ok": True, "dataset": dataset})
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    except Exception as e:
+        logger.exception("Failed to combine runner datasets")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to combine runner datasets: {e}",
         )
 
 

@@ -9,6 +9,7 @@ Issue #758: export segments.csv from course.json into config package.
 from app.core.config_package.runner_datasets import (
     assign_runner_dataset,
     assign_runner_dataset_or_delete_package,
+    combine_runner_datasets,
     create_runner_dataset,
     create_scenario_dataset,
     get_package_runner_assignment,
@@ -42,6 +43,7 @@ __all__ = [
     "append_package_index",
     "assign_runner_dataset",
     "assign_runner_dataset_or_delete_package",
+    "combine_runner_datasets",
     "create_config_package",
     "create_runner_dataset",
     "create_scenario_dataset",
